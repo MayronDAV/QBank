@@ -13,7 +13,6 @@
 namespace QB
 {
     inline constexpr float PADDING               = 10.0f;
-    inline constexpr const char* FOLDER_PATH     = "Banks";
     inline constexpr uint32_t s_MaxImageWidth    = 2048;
     inline constexpr uint32_t s_MaxImageHeight   = 2048;
     inline constexpr float QUESTION_IMAGE_HEIGHT = 100.0f;

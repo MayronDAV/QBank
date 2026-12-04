@@ -1,6 +1,7 @@
 #include "BanksPanel.h"
 #include "Application.h"
 #include "Utils.h"
+#include "FontManager.h"
 
 // lib
 #include <imgui.h>
@@ -20,6 +21,7 @@ namespace QB
         if (!m_Active) return;
 
         auto& session = Application::Get().GetSession();
+        auto* bank = Application::Get().GetCurrentBank();
 
         int windowX, windowY;
         glfwGetWindowPos(Application::Get().GetWindow(), &windowX, &windowY);
@@ -45,20 +47,21 @@ namespace QB
         std::string bankToDelete = "";
         for (const auto& path : session.Banks)
         {
-
             ImGui::PushID(path.c_str());
 
-            auto absPath = std::filesystem::absolute(path).lexically_normal();
-            auto name = absPath.stem().string();
-            ImGui::BeginDisabled(session.StartBank == absPath.generic_string());
+            auto absPath  = std::filesystem::absolute(path).lexically_normal();
+            auto name     = absPath.stem().string();
+            bool disabled = session.StartBank == absPath.generic_string() && bank && bank->Path == absPath.generic_string();
+
+            ImGui::BeginDisabled(disabled);
             if (ImGui::Button(name.c_str(), { size, 0.0f }))
             {
-                //Application::Get().ImportBank(path);
+                Application::Get().ImportBank(absPath.generic_string(), false);
                 Application::Get().ChangeBank(path);
             }
             ImGui::EndDisabled();
 
-            if (ImGui::BeginPopupContextItem())
+            if (ImGui::BeginPopupContextItem() && !disabled)
             {
                 if (ImGui::MenuItem("Delete"))
                     bankToDelete = path;

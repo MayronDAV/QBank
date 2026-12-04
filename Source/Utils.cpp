@@ -1,5 +1,6 @@
 #include "Utils.h"
 #include "Application.h"
+#include "FontManager.h"
 
 // std
 #include <iostream>
@@ -63,6 +64,12 @@ namespace QB
         std::string categoryToDelete = "";
         while (std::getline(ss, category, ';'))
         {
+            bool selected             = p_Selected.empty() ? false : p_Selected == category && p_IsTopBar;
+
+            bool pushed               = selected;
+            if (selected)
+                FontManager::PushFont("Bold");
+
             const ImVec2 textSize     = ImGui::CalcTextSize(category.c_str());
             const float buttonWidth   = textSize.x + style.FramePadding.x * 2.0f;
             const float requiredWidth = first ? buttonWidth : spacing + buttonWidth;
@@ -74,8 +81,6 @@ namespace QB
                     ImGui::SameLine();
                 lineWidth += requiredWidth;
             }
-
-            bool selected = p_Selected.empty() ? false : p_Selected == category && p_IsTopBar;
 
             ImGui::PushID(category.c_str());
 
@@ -100,6 +105,9 @@ namespace QB
                 }
                 p_Selected = selected ? "" : category;
             }
+
+            if (pushed)
+                FontManager::PopFont();
 
             if (ImGui::BeginPopupContextItem())
             {

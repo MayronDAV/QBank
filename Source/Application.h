@@ -2,12 +2,7 @@
 #include "Image.h"
 #include "ExternalDragDrop.h"
 #include "Panel.h"
-
-// std
-#include <string>
-#include <vector>
-#include <array>
-#include <unordered_map>
+#include "Definitions.h"
 
 // lib
 #define GLFW_INCLUDE_NONE
@@ -16,71 +11,12 @@
 
 namespace QB
 {
-    struct Question
+    struct ApplicationPaths
     {
-        std::string Text              = "";
-        std::string Explanation       = "";
-        std::string Categories        = "";
-        int CorrectOptionIndex        = -1;
-        std::string CorrectOptionText = "";
-        std::array<std::string, 26> Options;
-        int CurrentOptionIndex        = 0;
-        uint64_t Image                = 0;
-
-        int OptionMarkedIndex         = -1;
+        std::filesystem::path ExecutableDirectory;
+        std::filesystem::path WorkingDirectory;
+        std::filesystem::path BanksDirectory;
     };
-
-    struct Status
-    {
-        int CorrectAnswers;
-        int TotalAnswers;
-        std::vector<int> IncorrectQuestions;
-    };
-
-    struct Bank
-    {
-        std::string Path = "";
-        std::string Categories;
-        std::vector<Question> Questions;
-        std::unordered_map<uint64_t, std::shared_ptr<Image>> Images;
-        
-        Status CurStatus = {};
-    };
-
-    struct ImageData
-    {
-        std::vector<uint8_t> Data;
-        uint32_t Width;
-        uint32_t Height;
-
-        bool Empty() const
-        {
-            return Data.empty() || Width <= 0 || Height <= 0;
-        }
-
-        ImageData()
-        {
-            Width = Height = 0;
-        }
-    };
-
-    struct AppSession
-    {
-        inline static constexpr size_t MAX_RECENT_IMAGES = 5ul;
-
-        bool Maximize = false;
-        int Width     = 800;
-        int Height    = 600;
-
-        std::vector<std::string> Banks;
-        std::string StartBank = "";
-        std::string CategorySelected = "";
-
-        std::array<ImageData, MAX_RECENT_IMAGES> RecentImages;
-        size_t RecentImagesIndex = 0;
-    };
-
-    float CalculateQuestionDetailsHeight(const Question& p_Question, float p_Width);
 
     class Application
     {
@@ -104,10 +40,15 @@ namespace QB
             void ChangeBank(const std::string& p_AbsPath);
             void RemoveRecentImage(size_t p_Index);
             void PromoteRecentImage(size_t p_Index);
+            void DrawQuestionDetails(Question& p_Question, uint32_t& p_QuestionToDelete, bool p_IsEditing = true, bool p_FilteredIfNeeded = true, bool p_IsAnswering = true, bool p_ExplanationVisible = false);
+
+            void ShowImage(uint64_t p_Image, float p_Width, float p_Height, float p_Rounding = 4.0f);
 
             GLFWwindow* GetWindow() { return m_Window; }
 
+            const ApplicationPaths& GetPaths() const { return m_Paths; }
             AppSession& GetSession() { return m_Session; }
+            std::shared_ptr<Panel>& GetPanel(const std::string& p_Name) { return m_Panels[p_Name]; }
             static Application& Get() { return *s_Instance; }
 
         private:
@@ -137,6 +78,8 @@ namespace QB
 
             std::shared_ptr<Image> m_WhiteImage   = nullptr;
             ExternalDragDrop m_ExternalDragDrop;
+
+            ApplicationPaths m_Paths;
 
             inline static Application* s_Instance = nullptr;
     };

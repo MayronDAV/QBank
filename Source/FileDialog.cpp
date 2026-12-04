@@ -4,6 +4,13 @@
 #include <Windows.h>
 #include <commdlg.h>
 #include <shlobj.h>
+
+#include <shobjidl.h>
+#include <shlobj.h>
+#include <wrl/client.h>
+
+using Microsoft::WRL::ComPtr;
+
 #elif defined(QB_LINUX)
 // lib
 #include <gtk/gtk.h>
@@ -11,6 +18,7 @@
 // std
 #include <sstream>
 #include <iostream>
+
 #endif
 
 
@@ -388,5 +396,50 @@ namespace QB
     {
         return PickFolderImpl(p_DefaultPath, p_OutPath);
     }
+
+#if defined(QB_WINDOWS)
+    std::optional<std::wstring> FileDialog::OpenBankFile(HWND p_Owner)
+    {
+        ComPtr<IFileOpenDialog> dialog;
+
+        HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
+        if (FAILED(hr))
+            return std::nullopt;
+
+        DWORD options = 0;
+        if (SUCCEEDED(dialog->GetOptions(&options)))
+        {
+            dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST);
+        }
+
+        const COMDLG_FILTERSPEC filters[] =
+        {
+            { L"Bank Files (*.qbank)", L"*.qbank" },
+            { L"All Files (*.*)", L"*.*" }
+        };
+
+        dialog->SetFileTypes(ARRAYSIZE(filters), filters);
+        dialog->SetFileTypeIndex(1);
+
+        hr = dialog->Show(p_Owner);
+        if (FAILED(hr))
+            return std::nullopt;
+
+        ComPtr<IShellItem> item;
+
+        hr = dialog->GetResult(&item);
+        if (FAILED(hr))
+            return std::nullopt;
+
+        PWSTR filePath = nullptr;
+        hr             = item->GetDisplayName(SIGDN_FILESYSPATH, &filePath);
+        if (FAILED(hr))
+            return std::nullopt;
+
+        std::wstring result(filePath);
+        CoTaskMemFree(filePath);
+        return result;
+    }
+#endif
 
 } // namespace QB

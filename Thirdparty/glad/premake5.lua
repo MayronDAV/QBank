@@ -32,5 +32,10 @@ project "glad"
 
     filter "configurations:Release"
         runtime "Release"
+        symbols "on"
+        optimize "speed"
+
+    filter "configurations:Dist"
+        runtime "Release"
         symbols "off"
         optimize "full"

@@ -8,7 +8,8 @@ workspace "QBank"
     configurations
     {
         "Debug",
-        "Release"
+        "Release",
+        "Dist"
     }
 
     IMGUI_GLFW   = "ON"
@@ -18,7 +19,7 @@ workspace "QBank"
         systemversion "latest"
         multiprocessorcompile ("On")
     
-        filter { "system:windows", "configurations:Release" }
+        filter { "system:windows", "configurations:Dist" }
             linkoptions { "/SUBSYSTEM:WINDOWS" }
     
 project "QBank"
@@ -57,11 +58,26 @@ project "QBank"
     filter "system:windows"
         systemversion "latest"
         buildoptions { "/utf-8", "/Zc:char8_t-", "/wd4251" }
+        includedirs { "Resources" }
         defines
         {
             "QB_WINDOWS",
             "UNICODE", 
             "_UNICODE" 
+        }
+
+        files
+        {
+            "Resources/**.h",
+            "Resources/**.rc"
+        }
+
+        links
+        {
+            "Ole32",
+            "Advapi32",
+            "Shell32",
+            "Propsys"
         }
 
     filter "system:linux"
@@ -79,6 +95,12 @@ project "QBank"
 
     filter "configurations:Release"
         defines "QB_RELEASE"
+        runtime "Release"
+        symbols "on"
+        optimize "speed"
+
+    filter "configurations:Dist"
+        defines { "QB_DIST", "QB_SET_WORKING_DIRECTORY" }
         runtime "Release"
         symbols "off"
         optimize "full"
