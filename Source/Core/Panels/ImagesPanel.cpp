@@ -1,6 +1,6 @@
 #include "ImagesPanel.h"
 #include "Application.h"
-#include "Utils.h"
+#include "UI/Utils.h"
 
 // lib
 #include <imgui.h>
@@ -22,12 +22,14 @@ namespace QB
         auto bank                     = Application::Get().GetCurrentBank();
         if (!bank) return;
 
+        auto& session                 = Application::Get().GetSession();
+
         ImGui::SetNextWindowSizeConstraints({ 350.0f, 450.0f }, { FLT_MAX, FLT_MAX });
         ImGui::Begin(m_Name.c_str(), &m_Active, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse);
 
         constexpr ImVec2 viewportSize = { 100.0f, 100.0f };
         const float panelWidth        = ImGui::GetContentRegionAvail().x;
-        const ImVec2 cellSize         = viewportSize + ImVec2(PADDING, PADDING);
+        const ImVec2 cellSize         = viewportSize + ImVec2(UI::PADDING, UI::PADDING);
 
         int columnCount               = static_cast<int>(panelWidth / cellSize.x);
         columnCount                   = std::max(1, columnCount);
@@ -48,7 +50,7 @@ namespace QB
             ImGuiListClipper clipper;
             const size_t imagesCount = images.size();
             const int rowCount       = static_cast<int>((imagesCount + columnCount - 1) / columnCount);
-            const float rowHeight    = viewportSize.y + ImGui::GetTextLineHeight() * 2.0f + PADDING;
+            const float rowHeight    = viewportSize.y + ImGui::GetTextLineHeight() * 2.0f + UI::PADDING;
 
             clipper.Begin(rowCount, rowHeight);
             while (clipper.Step())
@@ -77,13 +79,13 @@ namespace QB
                         ImGui::PushID(static_cast<int>(index));
 
                         bool removeClicked = false;
-                        ImageSelectButton(image, viewportSize, removeClicked);
-                        if (removeClicked)
+                        UI::ImageSelectButton(image, viewportSize, removeClicked, session.Editable);
+                        if (session.Editable && removeClicked)
                         {
                             imagesToRemove.push_back(handle);
                         }
 
-                        if (!removeClicked && ImGui::BeginDragDropSource())
+                        if ((session.Editable && !removeClicked) && ImGui::BeginDragDropSource())
                         {
                             ImGui::SetDragDropPayload("IMAGES_ITEM", &handle, sizeof(handle));
                             ImGui::EndDragDropSource();
@@ -97,12 +99,15 @@ namespace QB
             ImGui::EndTable();
         }
 
-        for (const auto& handle : imagesToRemove)
+        if (session.Editable)
         {
-            if (handle)
+            for (const auto& handle : imagesToRemove)
             {
-                bank->Images[handle] = nullptr;
-                bank->Images.erase(handle);
+                if (handle)
+                {
+                    bank->Images[handle] = nullptr;
+                    bank->Images.erase(handle);
+                }
             }
         }
 

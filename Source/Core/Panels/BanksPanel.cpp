@@ -1,11 +1,14 @@
 #include "BanksPanel.h"
 #include "Application.h"
-#include "Utils.h"
-#include "FontManager.h"
+#include "UI/Utils.h"
+#include "UI/MaterialDesignIcons.h"
 
 // lib
 #include <imgui.h>
 #include <imgui_internal.h>
+
+// std
+#include <iostream>
 
 
 
@@ -23,19 +26,21 @@ namespace QB
         auto& session = Application::Get().GetSession();
         auto* bank = Application::Get().GetCurrentBank();
 
-        int windowX, windowY;
-        glfwGetWindowPos(Application::Get().GetWindow(), &windowX, &windowY);
+        // Window Size and Position
+        {
+            int windowX, windowY;
+            glfwGetWindowPos(Application::Get().GetWindow(), &windowX, &windowY);
 
-        const float frameHeight = ImGui::GetFrameHeight();
-        const float x           = static_cast<float>(windowX) + SIDEBAR_WIDTH;
-        const float y           = static_cast<float>(windowY) + frameHeight;
+            const float frameHeight = Application::Get().GetTitlebarHeight();
 
-        ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
+            const float x           = static_cast<float>(windowX) + UI::SIDEBAR_WIDTH + (UI::PADDING * 0.5f - 1.0f);
+            const float y           = static_cast<float>(windowY) + frameHeight + 0.5f;
+            ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
 
-        const float width       = static_cast<float>(session.Width) / 4.0f;
-        const float height      = static_cast<float>(session.Height) - frameHeight;
-
-        ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+            const float width       = static_cast<float>(session.Width) / 4.0f;
+            const float height      = static_cast<float>(session.Height) - frameHeight - (UI::PADDING * 0.5f - 1.0f);
+            ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+        }
 
         auto color = ImGui::GetStyleColorVec4(ImGuiCol_MenuBarBg);
         ImGui::PushStyleColor(ImGuiCol_TitleBg, color);
@@ -61,9 +66,9 @@ namespace QB
             }
             ImGui::EndDisabled();
 
-            if (ImGui::BeginPopupContextItem() && !disabled)
+            if (session.Editable && ImGui::BeginPopupContextItem() && !disabled)
             {
-                if (ImGui::MenuItem("Delete"))
+                if (UI::MenuItem("Remover", ICON_MDI_DELETE))
                     bankToDelete = path;
 
                 ImGui::EndPopup();

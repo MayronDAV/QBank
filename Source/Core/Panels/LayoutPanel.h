@@ -1,7 +1,11 @@
 #pragma once
 #include "Panel.h"
 #include "Definitions.h"
+
+// std
 #include <array>
+
+
 
 namespace QB
 {
@@ -9,6 +13,7 @@ namespace QB
     {
         public:
             LayoutPanel();
+            ~LayoutPanel() override = default;
 
             void Open(const std::string& p_Name, bool p_NewLayout, bool p_DeferApply = false);
             bool ConsumeSavedLayout(std::string& p_Name, QuestionLayout& p_Layout);
@@ -24,4 +29,5 @@ namespace QB
             std::string m_SavedLayoutName;
             QuestionLayout m_SavedLayout;
     };
-}
+
+} // namespace QB

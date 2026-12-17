@@ -1,7 +1,7 @@
 [submodule "Thirdparty/imgui"]
 	path = Thirdparty/imgui
-	url = https://github.com/ocornut/imgui.git
+	url = https://github.com/MayronDAV/imgui.git
 	branch = docking
 [submodule "Thirdparty/glfw"]
 	path = Thirdparty/glfw
-	url = https://github.com/glfw/glfw.git
+	url = https://github.com/MayronDAV/glfw.git

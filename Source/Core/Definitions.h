@@ -168,16 +168,22 @@ namespace QB
     {
         inline static constexpr size_t MAX_RECENT_IMAGES = 5ul;
 
-        bool Maximize                = false;
-        int Width                    = 800;
-        int Height                   = 600;
+        bool Editable                  = false;
+        bool RegisteredWindowsTasks    = false;
+        bool Maximize                  = false;
+        int WindowedWidth              = 800;
+        int WindowedHeight             = 800;
+        int Width                      = 800;
+        int Height                     = 600;
+
+        std::string Theme              = "Escuro";
 
         std::vector<std::string> Banks;
-        std::string StartBank        = "";
-        std::string CategorySelected = "";
+        std::string StartBank          = "";
+        std::string CategorySelected   = "";
 
         std::array<ImageData, MAX_RECENT_IMAGES> RecentImages;
-        size_t RecentImagesIndex = 0;
+        size_t RecentImagesIndex       = 0;
     };
 
 } // namespace QB

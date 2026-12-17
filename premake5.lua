@@ -32,13 +32,13 @@ project "QBank"
 
     files
     {
-        "Source/**.h",
-        "Source/**.cpp"
+        "Source/Core/**.h",
+        "Source/Core/**.cpp"
     }
 
     includedirs
     {
-        "Source",
+        "Source/Core",
         "%{IncludeDir.glad}",
         "%{IncludeDir.glfw}",
         "%{IncludeDir.imgui}",
@@ -66,8 +66,16 @@ project "QBank"
             "_UNICODE" 
         }
 
+        includedirs
+        {
+            "Resources",
+            "Source/Platform/Windows"
+        }
+
         files
         {
+            "Source/Platform/Windows/**.h",
+            "Source/Platform/Windows/**.cpp",
             "Resources/**.h",
             "Resources/**.rc"
         }
@@ -86,6 +94,17 @@ project "QBank"
         buildoptions { "-finput-charset=UTF-8", "-fexec-charset=UTF-8", "-fno-char8_t", "-Wno-effc++" }
         linkoptions { "-Wl,-rpath,$$ORIGIN" } 
         defines "QB_LINUX"
+
+        includedirs
+        {
+            "Source/Platform/Linux"
+        }
+
+        files
+        {
+            "Source/Platform/Linux/**.h",
+            "Source/Platform/Linux/**.cpp"
+        }
 
     filter "configurations:Debug"
         defines "QB_DEBUG"
@@ -108,7 +127,7 @@ project "QBank"
 group "Thirdparty"
     include "Tools"
     include "Thirdparty/glad"
-    include "Thirdparty/premake-glfw.lua"
+    include "Thirdparty/glfw"
     include "Thirdparty/premake-imgui.lua"
     include "Thirdparty/stb"
 group ""

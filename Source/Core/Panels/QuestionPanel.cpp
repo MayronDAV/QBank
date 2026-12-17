@@ -1,8 +1,11 @@
 #include "QuestionPanel.h"
 #include "Application.h"
 #include "Utils.h"
+#include "UI/Utils.h"
 #include "FileDialog.h"
 #include "LayoutPanel.h"
+#include "UI/Theme.h"
+#include "UI/MaterialDesignIcons.h"
 
 // lib
 #include <imgui.h>
@@ -28,25 +31,42 @@ namespace QB
         static char explanationText[1024]      = {};
         static char answerText[256]            = {};
         static char correctAnswerText[1024]    = {};
+        static std::vector<std::array<char, 1024>> answerCorrectTextBuffers;
         static int lastCorrectAnswer           = -1;
+        static bool newAnswerCorrect           = false;
         static bool correctAnswerTextNeedsSync = true;
         static bool hasPendingLayout           = false;
         static std::string pendingLayoutName;
         static QuestionLayout pendingLayout;
 
-        auto* bank                        = Application::Get().GetCurrentBank();
-        const bool justOpened             = m_Active && !wasQuestionWindowOpen;
-        if (!m_Active || !bank)
+        auto* bank                = Application::Get().GetCurrentBank();
+        auto& session             = Application::Get().GetSession();
+
+        if (!m_Active || !bank || (m_Active && !session.Editable))
         {
-            wasQuestionWindowOpen         = false;
+            question              = {};
+            answerCorrectTextBuffers.clear();
+            newAnswerCorrect      = false;
+
+            questionText[0]       = '\0';
+            explanationText[0]    = '\0';
+            answerText[0]         = '\0';
+
+            lastCorrectAnswer     = -1;
+            m_QuestionToEdit      = -1;
+            m_Active              = false;
+            wasQuestionWindowOpen = false;
             return;
         }
 
+        const bool justOpened = m_Active && !wasQuestionWindowOpen;
         if (justOpened)
         {
             lastCorrectAnswer = -1;
+            newAnswerCorrect  = false;
             question          = {};
             newAnswer         = {};
+            answerCorrectTextBuffers.clear();
 
             std::memset(questionText,      0, sizeof(questionText));
             std::memset(explanationText,   0, sizeof(explanationText));
@@ -77,12 +97,21 @@ namespace QB
                 std::snprintf(explanationText, sizeof(explanationText), "%s", question.Explanation.c_str());
             }
 
+            answerCorrectTextBuffers.resize(question.Answers.size());
+            for (size_t i = 0; i < question.Answers.size(); ++i)
+            {
+                auto& textBuffer = answerCorrectTextBuffers[i];
+                textBuffer.fill('\0');
+                if (auto correctText = Answer::GetIfValue<std::string>(question.Answers[i].CorrectAnswer))
+                    std::snprintf(textBuffer.data(), textBuffer.size(), "%s", correctText->c_str());
+            }
+
             if (bank->Layouts.find(question.Layout) == bank->Layouts.end())
                 question.Layout = "Default";
         }
 
-        auto& session                     = Application::Get().GetSession();
-        auto layoutPanel                  = As<Panel, LayoutPanel>(Application::Get().GetPanel("LayoutPanel"));
+        const auto& theme                 = UI::ThemeManager::GetCurrentTheme();
+        auto layoutPanel                  = As<LayoutPanel>(Application::Get().GetPanel("LayoutPanel"));
         if (layoutPanel && m_Active)
         {
             std::string savedLayoutName;
@@ -101,19 +130,18 @@ namespace QB
             int windowX, windowY;
             glfwGetWindowPos(Application::Get().GetWindow(), &windowX, &windowY);
 
-            const float frameHeight = ImGui::GetFrameHeight();
-            const float x           = static_cast<float>(windowX) + (session.Width / 4.0f);
-            const float y           = static_cast<float>(windowY) + frameHeight;
+            const float frameHeight = Application::Get().GetTitlebarHeight();
 
+            const float x           = static_cast<float>(windowX) + UI::SIDEBAR_WIDTH;
+            const float y           = static_cast<float>(windowY) + frameHeight;
             ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Once);
 
-            const float width       = static_cast<float>(session.Width) / 2.0f;
+            const float width       = session.Width <= 400 ? session.Width : static_cast<float>(session.Width) / 2.0f;
             const float height      = static_cast<float>(session.Height) - frameHeight;
-            ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Once);
+            ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
         }
 
-        ImGui::SetNextWindowSizeConstraints({ 400, 500 }, { FLT_MAX, FLT_MAX });
-        ImGui::Begin(m_Name.c_str(), &m_Active, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse);
+        ImGui::Begin(m_Name.c_str(), &m_Active, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize);
 
         ImGui::BeginChild("##Child", ImVec2(0, ImGui::GetContentRegionAvail().y - 23.0f), true);
 
@@ -150,7 +178,7 @@ namespace QB
                 static std::vector<std::shared_ptr<Image>> recentImages;
                 const float previewSize                 = 60.0f;
                 const float columnWidth                 = previewSize;
-                const float popupWidth                  = 6.0f * columnWidth - PADDING * 2.0f;
+                const float popupWidth                  = 6.0f * columnWidth - UI::PADDING * 2.0f;
 
                 if (imageSelectorJustOpened || !clipImage)
                 {
@@ -175,13 +203,14 @@ namespace QB
                     }
                 }
 
-                if (CustomButton("Procurar Imagem", { popupWidth / 2.0f, 120.0f }))
+                if (UI::CustomButton("Procurar Imagem", { popupWidth / 2.0f, 120.0f }))
                 {
-                    std::string path;
-                    if (FileDialog::Open({ { "Images", "*" } }, "", path) == FileDialogResult::SUCCESS)
+                    std::filesystem::path path;
+                    if (FileDialog::Open({ { L"Images", L"*" } }, "", path) == FileDialogResult::SUCCESS)
                     {
-                        const auto hash    = HashString(path);
-                        bank->Images[hash] = LoadImage(path);
+                        auto file          = path.generic_string();
+                        const auto hash    = HashString(file);
+                        bank->Images[hash] = LoadImage(file);
                         question.Image     = hash;
                         ImGui::CloseCurrentPopup();
                     }
@@ -190,7 +219,7 @@ namespace QB
                 ImGui::SameLine();
 
                 ImGui::BeginDisabled(clipImage == nullptr);
-                if (ImageButton("Área de Transferência", clipImage, { popupWidth / 2.0f, 120.0f }, clipImage == nullptr))
+                if (UI::ImageButton("Área de Transferência", clipImage, { popupWidth / 2.0f, 120.0f }, clipImage == nullptr))
                 {
                     auto handle            = Application::Get().LoadClipboardImage(clipImage);
                     if (handle)
@@ -205,7 +234,7 @@ namespace QB
 
                 ImGui::SeparatorText("Imagens Recentes");
 
-                ImGui::BeginChild("##RecentImagesChild", { popupWidth, columnWidth + PADDING }, false);
+                ImGui::BeginChild("##RecentImagesChild", { popupWidth, columnWidth + UI::PADDING }, false);
                 auto size               = ImGui::GetContentRegionAvail();
 
                 const size_t imageCount = std::min(session.RecentImagesIndex, AppSession::MAX_RECENT_IMAGES);
@@ -232,7 +261,7 @@ namespace QB
                         ImGui::PushID(static_cast<int>(column));
 
                         bool removeClicked         = false;
-                        const bool selected        = ImageSelectButton(imageTexture, { previewSize, previewSize }, removeClicked);
+                        const bool selected        = UI::ImageSelectButton(imageTexture, { previewSize, previewSize }, removeClicked);
 
                         if (selected)
                         {
@@ -288,11 +317,11 @@ namespace QB
 
             ImDrawList* drawList  = ImGui::GetWindowDrawList();
 
-            ImU32 backgroundColor = IM_COL32(30, 30, 30, 255);
+            ImU32 backgroundColor = theme.ItemBg;
             if (hovered)
-                backgroundColor   = IM_COL32(45, 45, 45, 255);
+                backgroundColor   = theme.ItemHoveredBg;
             if (active)
-                backgroundColor   = IM_COL32(60, 60, 60, 255);
+                backgroundColor   = theme.ItemActiveBg;
 
             drawList->AddRectFilled(
                 cursor,
@@ -351,31 +380,20 @@ namespace QB
 
                     drawList->AddText(
                         ImVec2(x, y),
-                        IM_COL32(255, 255, 255, 255),
+                        theme.Text,
                         text.c_str()
                     );
                 }
             }
 
-            if (hovered)
             {
-                drawList->AddRect(
-                    cursor,
-                    cursor + buttonSize,
-                    active ? IM_COL32(255, 255, 255, 220) : IM_COL32(255, 255, 255, 150),
-                    4.0f,
-                    0,
-                    active ? 2.0f : 1.0f
-                );
-            }
-            else
-            {
-                drawList->AddRect(
-                    cursor,
-                    cursor + buttonSize,
-                    IM_COL32(100, 100, 100, 180),
-                    4.0f
-                );
+                ImU32 border = theme.ItemBorder;
+                if (hovered)
+                    border   = theme.ItemHoveredBorder;
+                else if (active)
+                    border   = theme.ItemActiveBorder;
+
+                drawList->AddRect(cursor, cursor + buttonSize, border, 4.0f);
             }
 
             ImGui::PopID();
@@ -436,11 +454,34 @@ namespace QB
         ImGui::Text("Explicação:");
         ImGui::InputTextMultiline("##Explanation", explanationText, sizeof(explanationText), ImVec2(width, 50.0f), ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_WordWrap);
 
-        const float lineCount  = static_cast<float>(std::max(CalculateCategoryLineCount(question.Categories, width), 1));
-        const float textHeight = lineCount * ImGui::GetTextLineHeight() + (lineCount - 1.0f + 4.0f) * ImGui::GetStyle().ItemSpacing.y;
-
-        ImGui::BeginChild("##NewQuestionCategories", { 0, textHeight }, true);
-        DrawCategoryTexts(question.Categories, width, true);
+        ImGui::BeginChild("##NewQuestionCategories", { 0, 72.0f }, true);
+        {
+            std::stringstream selectedCategories(question.Categories);
+            std::string category;
+            int categoryIndex = 0;
+            while (std::getline(selectedCategories, category, ';'))
+            {
+                ImGui::PushID(categoryIndex++);
+                if (ImGui::SmallButton(ICON_MDI_DELETE_FOREVER))
+                {
+                    std::stringstream remainingCategories(question.Categories);
+                    std::string current;
+                    std::string result;
+                    while (std::getline(remainingCategories, current, ';'))
+                    {
+                        if (current == category)
+                            continue;
+                        if (!result.empty())
+                            result += ';';
+                        result += current;
+                    }
+                    question.Categories = std::move(result);
+                }
+                ImGui::SameLine();
+                ImGui::TextUnformatted(category.c_str());
+                ImGui::PopID();
+            }
+        }
         ImGui::EndChild();
 
         if (ImGui::Button("Adicionar Categoria"))
@@ -558,29 +599,6 @@ namespace QB
                 if (category.empty())
                     return;
 
-                // Add to bank only if it does not already exist.
-                bool exists = false;
-                {
-                    std::stringstream ss(bank->Categories);
-                    std::string current;
-
-                    while (std::getline(ss, current, ';'))
-                    {
-                        if (current == category)
-                        {
-                            exists = true;
-                            break;
-                        }
-                    }
-                }
-
-                if (!exists)
-                {
-                    if (!bank->Categories.empty())
-                        bank->Categories += ';';
-                    bank->Categories     += category;
-                }
-
                 addCategory(category);
                 newCategory[0]            = '\0';
             };
@@ -621,12 +639,12 @@ namespace QB
 
         if (ImGui::Button("Editar layout"))
         {
-            As<Panel, LayoutPanel>(Application::Get().GetPanel("LayoutPanel"))->Open(question.Layout, false, true);
+            As<LayoutPanel>(Application::Get().GetPanel("LayoutPanel"))->Open(question.Layout, false, true);
         }
         ImGui::SameLine();
         if (ImGui::Button("Novo layout"))
         {
-            As<Panel, LayoutPanel>(Application::Get().GetPanel("LayoutPanel"))->Open("", true, true);
+            As<LayoutPanel>(Application::Get().GetPanel("LayoutPanel"))->Open("", true, true);
         }
 
         ImGui::BeginChild("##Answers", { 0, 0 }, true);
@@ -638,15 +656,13 @@ namespace QB
             {
                 for (size_t i = 0; i < question.Answers.size(); ++i)
                 {
-                    if (i == static_cast<size_t>(lastCorrectAnswer))
-                        question.Answers[i].CorrectAnswer = true;
-                    else
-                        question.Answers[i].CorrectAnswer = false;
+                    if (question.Answers[i].Type == AnswerType::Mark)
+                        question.Answers[i].CorrectAnswer = i == static_cast<size_t>(lastCorrectAnswer);
                 }
             }
         }
 
-        float height = newAnswer.Type == AnswerType::Mark ? 165.0f : 240.0f;
+        float height = newAnswer.Type == AnswerType::Mark ? 195.0f : 240.0f;
         ImGui::BeginChild("##NewAnswer", { 0.0f, height }, true);
         {
             ImGui::Text("Texto:");
@@ -660,6 +676,7 @@ namespace QB
             if (ImGui::Combo("##NewAnswerType", &currentItem, "Marcar\0Escrever\0\0"))
             {
                 newAnswer.Type                 = (AnswerType)currentItem;
+                newAnswerCorrect = false;
                 if (newAnswer.Type == AnswerType::Mark)
                 {
                     newAnswer.InputValueType   = InputType::Text;
@@ -673,6 +690,11 @@ namespace QB
                     newAnswer.CorrectAnswer    = std::string{};
                     correctAnswerTextNeedsSync = true;
                 }
+            }
+
+            if (newAnswer.Type == AnswerType::Mark)
+            {
+                ImGui::Checkbox("Resposta correta", &newAnswerCorrect);
             }
 
             if (newAnswer.Type == AnswerType::Input)
@@ -747,11 +769,12 @@ namespace QB
 
                 if (clicked)
                 {
-                    std::string path;
-                    if (FileDialog::Open({ { "Images", "*" } }, "", path) == FileDialogResult::SUCCESS)
+                    std::filesystem::path path;
+                    if (FileDialog::Open({ { L"Images", L"*" } }, "", path) == FileDialogResult::SUCCESS)
                     {
-                        const auto hash    = HashString(path);
-                        bank->Images[hash] = LoadImage(path);
+                        auto file          = path.generic_string();
+                        const auto hash    = HashString(file);
+                        bank->Images[hash] = LoadImage(file);
                         newAnswer.Image    = hash;
                         ImGui::CloseCurrentPopup();
                     }
@@ -759,11 +782,11 @@ namespace QB
 
                 ImDrawList* drawList  = ImGui::GetWindowDrawList();
 
-                ImU32 backgroundColor = IM_COL32(30, 30, 30, 255);
+                ImU32 backgroundColor = theme.ItemBg;
                 if (hovered)
-                    backgroundColor   = IM_COL32(45, 45, 45, 255);
+                    backgroundColor   = theme.ItemHoveredBg;
                 if (active)
-                    backgroundColor   = IM_COL32(60, 60, 60, 255);
+                    backgroundColor   = theme.ItemActiveBg;
 
                 drawList->AddRectFilled(
                     cursor,
@@ -822,31 +845,21 @@ namespace QB
 
                         drawList->AddText(
                             ImVec2(x, y),
-                            IM_COL32(255, 255, 255, 255),
+                            theme.Text,
                             text.c_str()
                         );
                     }
                 }
 
-                if (hovered)
+                // Border
                 {
-                    drawList->AddRect(
-                        cursor,
-                        cursor + answerButtonSize,
-                        active ? IM_COL32(255, 255, 255, 220) : IM_COL32(255, 255, 255, 150),
-                        4.0f,
-                        0,
-                        active ? 2.0f : 1.0f
-                    );
-                }
-                else
-                {
-                    drawList->AddRect(
-                        cursor,
-                        cursor + answerButtonSize,
-                        IM_COL32(100, 100, 100, 180),
-                        4.0f
-                    );
+                    ImU32 border = theme.ItemBorder;
+                    if (hovered)
+                        border   = theme.ItemHoveredBorder;
+                    else if (active)
+                        border   = theme.ItemActiveBorder;
+
+                    drawList->AddRect(cursor, cursor + answerButtonSize, border, 4.0f);
                 }
 
                 ImGui::PopID();
@@ -890,10 +903,30 @@ namespace QB
                 if (answerText[0] != '\0')
                     newAnswer.Text = answerText;
 
-                auto& answer               = question.Answers.emplace_back();
-                answer                     = newAnswer;
+                if (newAnswer.Type == AnswerType::Mark && newAnswerCorrect && !question.Multiple)
+                {
+                    for (auto& existingAnswer : question.Answers)
+                    {
+                        if (existingAnswer.Type == AnswerType::Mark)
+                            existingAnswer.CorrectAnswer = false;
+                    }
+                }
+
+                auto& answer = question.Answers.emplace_back();
+                answer = newAnswer;
+                if (answer.Type == AnswerType::Mark)
+                    answer.CorrectAnswer = newAnswerCorrect;
+
+                answerCorrectTextBuffers.emplace_back();
+                answerCorrectTextBuffers.back().fill('\0');
+                if (auto correctText = Answer::GetIfValue<std::string>(answer.CorrectAnswer))
+                    std::snprintf(answerCorrectTextBuffers.back().data(), answerCorrectTextBuffers.back().size(), "%s", correctText->c_str());
+
+                if (answer.Type == AnswerType::Mark && newAnswerCorrect)
+                    lastCorrectAnswer = static_cast<int>(question.Answers.size() - 1);
 
                 newAnswer                  = {};
+                newAnswerCorrect           = false;
                 answerText[0]              = '\0';
                 correctAnswerText[0]       = '\0';
                 correctAnswerTextNeedsSync = true;
@@ -904,180 +937,136 @@ namespace QB
         bool hasCorrectAnswer = false;
 
         ImGui::SetNextWindowSizeConstraints({ 0, 150.0f }, { FLT_MAX, FLT_MAX });
-        ImGui::BeginChild("##AnswerOptions", { 0, 0 }, true);
+        ImGui::BeginChild("##AnswerOptions", { 0, 0 }, false);
         {
-            std::vector<int> questionsToDelete;
-            if (ImGui::BeginTable("AnswerOptions", 3, ImGuiTableFlags_SizingStretchProp))
+            std::vector<int> answersToDelete;
+            const ImGuiTableFlags tableFlags = ImGuiTableFlags_Borders | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY;
+            if (ImGui::BeginTable("AnswerOptions", 3, tableFlags))
             {
-                ImGui::TableSetupColumn("A", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("B", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("C", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("Resposta",         ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("Resposta correta", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("",                   ImGuiTableColumnFlags_WidthFixed, 36.0f);
+                ImGui::TableHeadersRow();
 
-                const size_t answerCount = question.Answers.size();
-                for (size_t i = 0; i < answerCount; i += 3)
+                for (size_t answerIndex = 0; answerIndex < question.Answers.size(); ++answerIndex)
                 {
                     ImGui::TableNextRow();
+                    auto& answer = question.Answers[answerIndex];
+                    ImGui::PushID(static_cast<int>(answerIndex));
+                    const bool markedAnswer = Answer::IsType<bool>(answer.CorrectAnswer) && Answer::GetValue<bool>(answer.CorrectAnswer);
 
-                    for (int column = 0; column < 3; column++)
+                    ImGui::TableSetColumnIndex(0);
+                    if (question.Answers.size() > 1)
                     {
-                        const size_t answerIndex = i + column;
-                        ImGui::TableNextColumn();
-
-                        if (answerIndex >= answerCount)
-                            continue;
-
-                        int index = static_cast<int>(answerIndex);
-                        ImGui::PushID(index);
-
-                        auto& answer = question.Answers[answerIndex];
-                        bool popStyleColor = false;
-                        auto markedAnswer = Answer::GetIfValue<bool>(answer.CorrectAnswer);
-
-                        if (markedAnswer && *markedAnswer)
-                        {
-                            ImGui::PushStyleColor(ImGuiCol_Text, { 0.0f, 1.0f, 0.0f, 1.0f });
-                            popStyleColor = true;
-                        }
-
-                        if (answer.Type == AnswerType::Mark)
-                        {
-                            bool value = markedAnswer ? *markedAnswer : false;
-                            if (ImGui::Checkbox("##CorrectAnswer", &value))
-                            {
-                                answer.CorrectAnswer = value;
-                                if (value)
-                                {
-                                    if (lastCorrectAnswer >= 0 && lastCorrectAnswer < question.Answers.size() && !question.Multiple)
-                                    {
-                                        question.Answers[lastCorrectAnswer].CorrectAnswer = false;
-                                    }
-                                    lastCorrectAnswer = index;
-                                }
-                                else if (lastCorrectAnswer == index)
-                                {
-                                    lastCorrectAnswer = -1;
-                                }
-                            }
-
-                            if (value)
-                                hasCorrectAnswer = true;
-
-                            ImGui::SameLine();
-                        }
-
-                        if (question.Answers.size() > 1ull)
-                        {
-                            ImGui::Text("(%c)", 'A' + static_cast<char>(index));
-                            ImGui::SameLine();
-                        }
-
-                        if (answer.Image != 0)
-                        {
-                            auto image = bank->Images.find(answer.Image);
-                            if (image != bank->Images.end() && image->second)
-                            {
-                                ImGui::Image((ImTextureID)image->second->GetID(), { 50.0f, 50.0f });
-                                ImGui::SameLine();
-                            }
-                        }
-
-                        if (!answer.Text.empty())
-                        {
-                            ImGui::PushTextWrapPos();
-                            ImGui::TextUnformatted(answer.Text.c_str());
-                            ImGui::PopTextWrapPos();
-                        }
-
-                        if (answer.Type == AnswerType::Input)
-                        {
-                            const ImVec2 size = { 140.0f, 67.0f };
-                            ImGui::BeginChild("##InputAnswer", size, true);
-
-                            const float inputWidth = size.x - 15.0f;
-
-                            ImGui::SetNextItemWidth(inputWidth);
-
-                            int inputType = static_cast<int>(answer.InputValueType);
-                            if (ImGui::Combo("##AnswerInputType", &inputType, "Texto\0Inteiro\0Decimal\0\0"))
-                            {
-                                answer.InputValueType = static_cast<InputType>(inputType);
-                                if (answer.InputValueType == InputType::Text)
-                                    answer.CorrectAnswer = std::string{};
-                                else if (answer.InputValueType == InputType::Integer)
-                                    answer.CorrectAnswer = 0;
-                                else
-                                    answer.CorrectAnswer = 0.0f;
-                            }
-
-                            if (answer.InputValueType == InputType::Text && !Answer::IsType<std::string>(answer.CorrectAnswer))
-                                answer.CorrectAnswer = std::string{};
-                            else if (answer.InputValueType == InputType::Integer && !Answer::IsType<int>(answer.CorrectAnswer))
-                                answer.CorrectAnswer = 0;
-                            else if (answer.InputValueType == InputType::Decimal && !Answer::IsType<float>(answer.CorrectAnswer))
-                                answer.CorrectAnswer = 0.0f;
-
-                            if (auto correctAnswer = Answer::GetIfValue<std::string>(answer.CorrectAnswer))
-                            {
-                                static char inputText[1024] = {};
-                                if (!ImGui::IsItemActive())
-                                    strcpy_s(inputText, sizeof(inputText), correctAnswer->c_str());
-
-                                if (ImGui::InputTextMultiline("##InputText", inputText, sizeof(inputText), { inputWidth, 25.0f }, ImGuiInputTextFlags_WordWrap))
-                                {
-                                    answer.CorrectAnswer = inputText;
-                                }
-
-                                hasCorrectAnswer = true;
-                            }
-                            else if (auto correctAnswer = Answer::GetIfValue<float>(answer.CorrectAnswer))
-                            {
-                                float value = *correctAnswer;
-                                if (ImGui::InputFloat("##InputFloat", &value))
-                                {
-                                    answer.CorrectAnswer = value;
-                                }
-
-                                hasCorrectAnswer = true;
-                            }
-                            else if (auto correctAnswer = Answer::GetIfValue<int>(answer.CorrectAnswer))
-                            {
-                                int value = *correctAnswer;
-                                if (ImGui::InputInt("##InputInt", &value))
-                                {
-                                    answer.CorrectAnswer = value;
-                                }
-
-                                hasCorrectAnswer = true;
-                            }
-                            ImGui::EndChild();
-                        }
-
+                        ImGui::Text("%c.", 'A' + static_cast<char>(answerIndex));
                         ImGui::SameLine();
-
-                        if (ImGui::SmallButton("X"))
-                            questionsToDelete.push_back(index);
-
-                        if (popStyleColor)
-                        {
-                            ImGui::PopStyleColor();
-                        }
-
-                        ImGui::PopID();
                     }
+                    if (answer.Image != 0)
+                    {
+                        auto image = bank->Images.find(answer.Image);
+                        if (image != bank->Images.end() && image->second)
+                        {
+                            ImGui::Image((ImTextureID)image->second->GetID(), { 32.0f, 32.0f });
+                            ImGui::SameLine();
+                        }
+                    }
+                    if (!answer.Text.empty())
+                    {
+                        ImGui::PushTextWrapPos();
+                        ImGui::TextUnformatted(answer.Text.c_str());
+                        ImGui::PopTextWrapPos();
+                    }
+                    else if (answer.Image == 0)
+                    {
+                        ImGui::TextDisabled("(Sem texto ou imagem)");
+                    }
+
+                    if (answer.Type == AnswerType::Input)
+                    {
+                        if (answerCorrectTextBuffers.size() < question.Answers.size())
+                            answerCorrectTextBuffers.resize(question.Answers.size());
+                        if (answer.InputValueType == InputType::Text && !Answer::IsType<std::string>(answer.CorrectAnswer))
+                        {
+                            answer.CorrectAnswer = std::string{};
+                            answerCorrectTextBuffers[answerIndex].fill('\0');
+                        }
+                        else if (answer.InputValueType == InputType::Integer && !Answer::IsType<int>(answer.CorrectAnswer))
+                            answer.CorrectAnswer = 0;
+                        else if (answer.InputValueType == InputType::Decimal && !Answer::IsType<float>(answer.CorrectAnswer))
+                            answer.CorrectAnswer = 0.0f;
+                    }
+
+                    ImGui::TableSetColumnIndex(1);
+                    if (answer.Type == AnswerType::Mark)
+                    {
+                        bool isCorrect = markedAnswer;
+                        if (ImGui::Checkbox("Correta", &isCorrect))
+                        {
+                            answer.CorrectAnswer = isCorrect;
+                            if (isCorrect && !question.Multiple)
+                            {
+                                for (size_t i = 0; i < question.Answers.size(); ++i)
+                                {
+                                    if (i != answerIndex && question.Answers[i].Type == AnswerType::Mark)
+                                        question.Answers[i].CorrectAnswer = false;
+                                }
+                            }
+                            lastCorrectAnswer = isCorrect ? static_cast<int>(answerIndex) : -1;
+                        }
+                        hasCorrectAnswer = hasCorrectAnswer || isCorrect;
+                    }
+                    else if (answer.InputValueType == InputType::Text)
+                    {
+                        if (answerCorrectTextBuffers.size() < question.Answers.size())
+                            answerCorrectTextBuffers.resize(question.Answers.size());
+                        auto& textBuffer = answerCorrectTextBuffers[answerIndex];
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        if (ImGui::InputText("##CorrectInputText", textBuffer.data(), textBuffer.size()))
+                            answer.CorrectAnswer = textBuffer.data();
+                        hasCorrectAnswer = true;
+                    }
+                    else if (answer.InputValueType == InputType::Integer)
+                    {
+                        int correctValue = Answer::IsType<int>(answer.CorrectAnswer) ? Answer::GetValue<int>(answer.CorrectAnswer) : 0;
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        if (ImGui::InputInt("##CorrectInputInt", &correctValue))
+                            answer.CorrectAnswer = correctValue;
+                        hasCorrectAnswer = true;
+                    }
+                    else
+                    {
+                        float correctValue = Answer::IsType<float>(answer.CorrectAnswer) ? Answer::GetValue<float>(answer.CorrectAnswer) : 0.0f;
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        if (ImGui::InputFloat("##CorrectInputFloat", &correctValue))
+                            answer.CorrectAnswer = correctValue;
+                        hasCorrectAnswer = true;
+                    }
+
+                    ImGui::TableSetColumnIndex(2);
+                    if (ImGui::SmallButton(ICON_MDI_DELETE_FOREVER))
+                        answersToDelete.push_back(static_cast<int>(answerIndex));
+                    ImGui::PopID();
                 }
 
                 ImGui::EndTable();
             }
 
-            if (!questionsToDelete.empty())
+            for (auto it = answersToDelete.rbegin(); it != answersToDelete.rend(); ++it)
             {
-                for (auto& index : questionsToDelete)
-                {
-                    if (index < 0 || index >= question.Answers.size())
-                        continue;
+                const size_t answerIndex = static_cast<size_t>(*it);
+                if (answerIndex >= question.Answers.size())
+                    continue;
+                question.Answers.erase(question.Answers.begin() + answerIndex);
+                if (answerIndex < answerCorrectTextBuffers.size())
+                    answerCorrectTextBuffers.erase(answerCorrectTextBuffers.begin() + answerIndex);
+            }
 
-                    question.Answers.erase(question.Answers.begin() + (size_t)index);
-                }
+            lastCorrectAnswer = -1;
+            for (size_t i = 0; i < question.Answers.size(); ++i)
+            {
+                if (question.Answers[i].Type == AnswerType::Mark && Answer::IsType<bool>(question.Answers[i].CorrectAnswer) &&
+                    Answer::GetValue<bool>(question.Answers[i].CorrectAnswer))
+                    lastCorrectAnswer = static_cast<int>(i);
             }
         }
         ImGui::EndChild();
@@ -1089,6 +1078,8 @@ namespace QB
         if (ImGui::Button("Cancelar", ImVec2(100, 0)))
         {
             question           = {};
+            answerCorrectTextBuffers.clear();
+            newAnswerCorrect   = false;
 
             questionText[0]    = '\0';
             explanationText[0] = '\0';
@@ -1112,6 +1103,33 @@ namespace QB
             question.Text                         = questionText;
             question.Explanation                  = explanationText;
 
+            std::stringstream selectedCategories(question.Categories);
+            std::string category;
+            while (std::getline(selectedCategories, category, ';'))
+            {
+                if (category.empty())
+                    continue;
+
+                bool categoryExists = false;
+                std::stringstream bankCategories(bank->Categories);
+                std::string bankCategory;
+                while (std::getline(bankCategories, bankCategory, ';'))
+                {
+                    if (bankCategory == category)
+                    {
+                        categoryExists = true;
+                        break;
+                    }
+                }
+
+                if (!categoryExists)
+                {
+                    if (!bank->Categories.empty())
+                        bank->Categories += ';';
+                    bank->Categories += category;
+                }
+            }
+
             if (hasPendingLayout)
             {
                 pendingLayout.Name               = pendingLayoutName;
@@ -1132,6 +1150,8 @@ namespace QB
 
             question           = {};
             newAnswer          = {};
+            answerCorrectTextBuffers.clear();
+            newAnswerCorrect   = false;
 
             questionText[0]    = '\0';
             explanationText[0] = '\0';

@@ -23,7 +23,14 @@ namespace QB
         }
     #endif
 
-        auto app = new QB::Application(p_Argc, p_Argv);
+        ApplicationSpec spec = {};
+        spec.Argc            = p_Argc;
+        spec.Argv            = p_Argv;
+    #if defined(QB_WINDOWS)
+        spec.CustomTitlebar  = true; // For now, it only works on Windows.
+    #endif
+
+        auto app = new QB::Application(spec);
         if (app)
         {
             app->Run();

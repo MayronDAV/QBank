@@ -1,10 +1,12 @@
 #include "LayoutPanel.h"
 #include "Application.h"
-#include "Utils.h"
+#include "UI/Utils.h"
 
 #include <imgui.h>
 #include <algorithm>
 #include <cstdio>
+
+
 
 namespace QB
 {
@@ -57,33 +59,32 @@ namespace QB
         if (!m_Active)
             return;
 
-        auto* bank      = Application::Get().GetCurrentBank();
-        if (!bank)
+        auto* bank    = Application::Get().GetCurrentBank();
+        auto& session = Application::Get().GetSession();
+        if (!bank || !session.Editable)
         {
-            m_Active    = false;
+            m_Active  = false;
             return;
         }
 
         // Window Size and Position
         {
-            auto& session           = Application::Get().GetSession();
 
             int windowX, windowY;
             glfwGetWindowPos(Application::Get().GetWindow(), &windowX, &windowY);
 
-            const float frameHeight = ImGui::GetFrameHeight();
-            const float x           = static_cast<float>(windowX) + (session.Width / 6.0f);
-            const float y           = static_cast<float>(windowY) + frameHeight;
+            const float frameHeight = Application::Get().GetTitlebarHeight();
 
+            const float x           = static_cast<float>(windowX) + UI::SIDEBAR_WIDTH;
+            const float y           = static_cast<float>(windowY) + frameHeight;
             ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Once);
 
-            const float width       = static_cast<float>(session.Width) * 0.7f;
+            const float width       = session.Width <= 850 ? session.Width - 100.0f : static_cast<float>(session.Width) * 0.7f;
             const float height      = static_cast<float>(session.Height) - frameHeight;
-            ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Once);
+            ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
         }
 
-        ImGui::SetNextWindowSizeConstraints({ 800.0f, 500.0f }, { FLT_MAX, FLT_MAX });
-        ImGui::Begin(m_Name.c_str(), &m_Active, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse);
+        ImGui::Begin(m_Name.c_str(), &m_Active, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize);
 
         const ImVec2 content   = ImGui::GetContentRegionAvail();
         const float leftWidth  = std::max(320.0f, content.x * 0.38f);
@@ -166,8 +167,8 @@ namespace QB
                 static const std::string previewText = "Lorem ipsum dolor sit amet consectetur adipiscing elit. Consectetur adipiscing elit quisque faucibus ex sapien vitae. Ex sapien vitae pellentesque sem placerat in id. Placerat in id cursus mi pretium tellus duis. Pretium tellus duis convallis tempus leo eu aenean.";
 
                 const auto availableSize = ImGui::GetContentRegionAvail();
-                float wrappedHeight = CalculateWrappedTextHeight(previewText, availableSize.x, PADDING);
-                const ImVec2 textSize = {
+                float wrappedHeight      = UI::CalculateWrappedTextHeight(previewText, availableSize.x, UI::PADDING);
+                const ImVec2 textSize    = {
                     m_Draft.TextSize.x > 0.0f ? std::min(m_Draft.TextSize.x, availableSize.x) : availableSize.x,
                     m_Draft.TextSize.y > 0.0f ? std::clamp(m_Draft.TextSize.y, 0.0f, wrappedHeight) : wrappedHeight
                 };
@@ -182,7 +183,7 @@ namespace QB
                 else if (textSize.y > wrappedHeight)
                     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (textSize.y - wrappedHeight) * 0.5f);
 
-                ImGui::PushTextWrapPos(availableSize.x - PADDING - ((availableSize.x - textSize.x) * 0.5f));
+                ImGui::PushTextWrapPos(availableSize.x - UI::PADDING - ((availableSize.x - textSize.x) * 0.5f));
                 ImGui::TextUnformatted(previewText.c_str());
                 ImGui::PopTextWrapPos();
 
@@ -243,4 +244,5 @@ namespace QB
         ImGui::EndChild();
         ImGui::End();
     }
-}
+
+} // namespace QB

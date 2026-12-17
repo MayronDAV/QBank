@@ -2,7 +2,11 @@
 #include "FileDialog.h"
 #include "Clipboard.h"
 #include "Utils.h"
-#include "FontManager.h"
+#include "UI/Utils.h"
+#include "UI/FontManager.h"
+#include "OS.h"
+#include "UI/Theme.h"
+#include "UI/MaterialDesignIcons.h"
 
 // Panels
 #include "Panels/ImagesPanel.h"
@@ -26,103 +30,22 @@
 #include <backends/imgui_impl_glfw.h>
 #include <backends/imgui_impl_opengl3.h>
 
-#if defined(QB_WINDOWS)
-#   include "../Resources/resource.h"
-
-#   include <windows.h>
-#   include <shlobj.h>
-#   include <shobjidl.h>
-#   include <propkey.h>
-#   include <propvarutil.h>
-#   include <wrl/client.h>
-#   include <shellapi.h>
-
-#   ifndef GLFW_EXPOSE_NATIVE_WIN32
-#       define GLFW_EXPOSE_NATIVE_WIN32
-#   endif // !GLFW_EXPOSE_NATIVE_WIN32
-#   include <GLFW/glfw3native.h>
-
-    using Microsoft::WRL::ComPtr;
-
-#endif
-
 
 
 namespace QB
 {
+    #include "Embedded/MaterialDesign.inl"
     #include "Embedded/RobotoBold.inl"
     #include "Embedded/RobotoMedium.inl"
     #include "Embedded/RobotoRegular.inl"
+    #include "Embedded/CustomTitlebarIcons.inl"
+    #include "Embedded/LogoIcon.inl"
 
     namespace
     {
         static std::string NormalizeBankPath(const std::filesystem::path& p_Path)
         {
             return std::filesystem::absolute(p_Path).lexically_normal().generic_string();
-        }
-
-        static void  BeginDockspace(std::string p_ID, std::string p_Dockspace, bool p_MenuBar, ImGuiDockNodeFlags p_DockFlags, ImGuiWindowFlags p_WindowFlags = 0)
-        {
-            static bool opt_fullscreen = true;
-            static bool opt_padding = false;
-            static ImGuiDockNodeFlags dockspace_flags = ImGuiDockNodeFlags_NoWindowMenuButton | ImGuiDockNodeFlags_NoCloseButton;
-
-            ImGuiWindowFlags window_flags = ImGuiWindowFlags_NoDocking | p_WindowFlags;
-            if (p_MenuBar)
-                window_flags |= ImGuiWindowFlags_MenuBar;
-
-            if (opt_fullscreen)
-            {
-                const ImGuiViewport* viewport = ImGui::GetMainViewport();
-                if (p_MenuBar)
-                {
-                    ImGui::SetNextWindowPos(viewport->WorkPos);
-                    ImGui::SetNextWindowSize(viewport->WorkSize);
-                }
-                else
-                {
-                    ImGui::SetNextWindowPos(viewport->Pos);
-                    ImGui::SetNextWindowSize(viewport->Size);
-                }
-
-                ImGui::SetNextWindowViewport(viewport->ID);
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-                window_flags |= ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse
-                    | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove;
-                window_flags |= ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus;
-            }
-            else
-            {
-                dockspace_flags &= ~ImGuiDockNodeFlags_PassthruCentralNode;
-            }
-
-            if (dockspace_flags & ImGuiDockNodeFlags_PassthruCentralNode)
-                window_flags |= ImGuiWindowFlags_NoBackground;
-
-            ImGui::PushStyleColor(ImGuiCol_WindowBg, { 0.0f, 0.0f, 0.0f, 1.0f });
-            if (!opt_padding)
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-            ImGui::Begin(p_Dockspace.c_str(), nullptr, window_flags);
-            if (!opt_padding)
-                ImGui::PopStyleVar();
-            ImGui::PopStyleColor(); // windowBg
-
-            if (opt_fullscreen)
-                ImGui::PopStyleVar(2);
-
-            // Submit the DockSpace
-            ImGuiIO& io = ImGui::GetIO();
-            if (io.ConfigFlags & ImGuiConfigFlags_DockingEnable)
-            {
-                ImGuiID dockspace_id = ImGui::GetID(p_ID.c_str());
-                ImGui::DockSpace(dockspace_id, ImVec2(0.0f, 0.0f), dockspace_flags | p_DockFlags);
-            }
-        }
-
-        static void  EndDockspace()
-        {
-            ImGui::End();
         }
 
         static void  WriteString(std::ofstream& p_Out, const std::string& p_Str)
@@ -532,7 +455,7 @@ namespace QB
         struct APPHeader
         {
             char Magic[5]         = { 'Q', 'B', 'A', 'P', 'P' };
-            uint32_t Version      = 2;
+            uint32_t Version      = 3;
             size_t BanksCount     = 0;
         };
 
@@ -548,12 +471,15 @@ namespace QB
 
             APPHeader header;
             header.BanksCount = p_Session.Banks.size();
-            out.write(reinterpret_cast<const char*>(&header), sizeof(header));
+            out.write(reinterpret_cast<const char*>(&header),                           sizeof(header));
 
-            out.write(reinterpret_cast<const char*>(&p_Session.Maximize), sizeof(p_Session.Maximize));
-            out.write(reinterpret_cast<const char*>(&p_Session.Width), sizeof(p_Session.Width));
-            out.write(reinterpret_cast<const char*>(&p_Session.Height), sizeof(p_Session.Height));
+            out.write(reinterpret_cast<const char*>(&p_Session.Editable),               sizeof(p_Session.Editable));
+            out.write(reinterpret_cast<const char*>(&p_Session.RegisteredWindowsTasks), sizeof(p_Session.RegisteredWindowsTasks));
+            out.write(reinterpret_cast<const char*>(&p_Session.Maximize),               sizeof(p_Session.Maximize));
+            out.write(reinterpret_cast<const char*>(&p_Session.WindowedWidth),          sizeof(p_Session.WindowedWidth));
+            out.write(reinterpret_cast<const char*>(&p_Session.WindowedHeight),         sizeof(p_Session.WindowedHeight));
 
+            WriteString(out, p_Session.Theme);
             WriteString(out, p_Session.StartBank);
             WriteString(out, p_Session.CategorySelected);
 
@@ -568,15 +494,15 @@ namespace QB
                 auto& image = p_Session.RecentImages[i];
 
                 bool hasData = !image.Empty();
-                out.write(reinterpret_cast<const char*>(&hasData), sizeof(hasData));
+                out.write(reinterpret_cast<const char*>(&hasData),                 sizeof(hasData));
                 if (!hasData) continue;
 
-                out.write(reinterpret_cast<const char*>(&image.Width), sizeof(image.Width));
-                out.write(reinterpret_cast<const char*>(&image.Height), sizeof(image.Height));
+                out.write(reinterpret_cast<const char*>(&image.Width),             sizeof(image.Width));
+                out.write(reinterpret_cast<const char*>(&image.Height),            sizeof(image.Height));
 
                 size_t dataSize = image.Data.size();
-                out.write(reinterpret_cast<const char*>(&dataSize), sizeof(dataSize));
-                out.write(reinterpret_cast<const char*>(image.Data.data()), dataSize);
+                out.write(reinterpret_cast<const char*>(&dataSize),                sizeof(dataSize));
+                out.write(reinterpret_cast<const char*>(image.Data.data()),        dataSize);
             }
 
             return true;
@@ -599,25 +525,40 @@ namespace QB
 
             APPHeader header;
             in.read(reinterpret_cast<char*>(&header), sizeof(header));
-            if (header.Version > 2)
+            if (header.Version > 3)
             {
                 std::cerr << "Failed to import app session: " << path << ", the session is more up-to-date!\n";
                 return {};
             }
 
-            in.read(reinterpret_cast<char*>(&session.Maximize), sizeof(session.Maximize));
-            in.read(reinterpret_cast<char*>(&session.Width), sizeof(session.Width));
-            in.read(reinterpret_cast<char*>(&session.Height), sizeof(session.Height));
+            session.RegisteredWindowsTasks = false;
+            if (header.Version >= 3)
+            {
+                in.read(reinterpret_cast<char*>(&session.Editable),               sizeof(session.Editable));
+                in.read(reinterpret_cast<char*>(&session.RegisteredWindowsTasks), sizeof(session.RegisteredWindowsTasks));
+            }
+
+            in.read(reinterpret_cast<char*>(&session.Maximize),                   sizeof(session.Maximize));
+            in.read(reinterpret_cast<char*>(&session.WindowedWidth),              sizeof(session.WindowedWidth));
+            in.read(reinterpret_cast<char*>(&session.WindowedHeight),             sizeof(session.WindowedHeight));
+
+            session.Theme            = "Default";
+            if (header.Version >= 3)
+                session.Theme        = ReadString(in);
 
             session.StartBank        = ReadString(in);
-            session.StartBank        = NormalizeBankPath(session.StartBank);
+            if (session.StartBank != "Default")
+                session.StartBank    = NormalizeBankPath(session.StartBank);
+
             session.CategorySelected = ReadString(in);
 
             session.Banks.resize(header.BanksCount);
             for (size_t i = 0; i < header.BanksCount; i++)
             {
-                session.Banks[i] = ReadString(in);
-                session.Banks[i] = NormalizeBankPath(session.Banks[i]);
+                auto& bank = session.Banks[i];
+                bank       = ReadString(in);
+                if (bank != "Default")
+                    bank   = NormalizeBankPath(bank);
             }
 
             session.RecentImagesIndex = 0;
@@ -629,19 +570,19 @@ namespace QB
                 for (size_t i = 0; i < AppSession::MAX_RECENT_IMAGES; i++)
                 {
                     bool hasData = false;
-                    in.read(reinterpret_cast<char*>(&hasData), sizeof(hasData));
+                    in.read(reinterpret_cast<char*>(&hasData),               sizeof(hasData));
                     if (!hasData) continue;
 
                     ImageData image;
 
-                    in.read(reinterpret_cast<char*>(&image.Width), sizeof(image.Width));
-                    in.read(reinterpret_cast<char*>(&image.Height), sizeof(image.Height));
+                    in.read(reinterpret_cast<char*>(&image.Width),           sizeof(image.Width));
+                    in.read(reinterpret_cast<char*>(&image.Height),          sizeof(image.Height));
 
                     size_t dataSize = 0;
-                    in.read(reinterpret_cast<char*>(&dataSize), sizeof(dataSize));
+                    in.read(reinterpret_cast<char*>(&dataSize),              sizeof(dataSize));
 
                     image.Data.resize(dataSize);
-                    in.read(reinterpret_cast<char*>(image.Data.data()), dataSize);
+                    in.read(reinterpret_cast<char*>(image.Data.data()),      dataSize);
 
                     session.RecentImages[i] = image;
                 }
@@ -673,364 +614,14 @@ namespace QB
             ImGui::EndDragDropTarget();
         }
 
-        static float CalculateQuestionDetailsHeight(const Question& p_Question, float p_Width)
-        {
-            const ImGuiStyle& style        = ImGui::GetStyle();
-            const float childBorder        = style.ChildBorderSize;
-            const float itemSpacingY       = style.ItemSpacing.y;
-            const float questionInfoHeight = CalculateWrappedTextHeight(p_Question.Text, p_Width);
-            float categoriesHeight         = CalculateCategoryButtonsHeight(p_Question.Categories, p_Width);
-
-            const int answerCount          = (int)p_Question.Answers.size() + 1;
-            const int rowCount             = (answerCount + 2) / 3;
-            float answerTableHeight        = 0.0f;
-            if (rowCount > 0)
-            {
-                float rowHeight            = ImGui::GetFrameHeightWithSpacing();
-                rowHeight                  = std::max(rowHeight, 32.0f);
-                answerTableHeight          = rowCount * rowHeight + (rowCount - 1) * style.CellPadding.y * 2.0f;
-            }
-
-            const float contentHeight = categoriesHeight + itemSpacingY + questionInfoHeight + itemSpacingY + answerTableHeight;
-            return contentHeight + style.WindowPadding.y * 2.0f + childBorder * 2.0f + PADDING;
-        }
-
-    #if defined(QB_WINDOWS)
-        static constexpr wchar_t QBANK_APP_ID[] = L"APP_ID.QBank";
-
-        std::filesystem::path GetExecutableDirectory()
-        {
-            wchar_t executablePath[MAX_PATH] = {};
-            DWORD length                     = GetModuleFileNameW(nullptr, executablePath, MAX_PATH);
-            if (length == 0 || length >= MAX_PATH)
-                return std::filesystem::path();
-
-            return std::filesystem::path(executablePath).parent_path();
-        }
-
-        bool RegisterQBankFileAssociation()
-        {
-            wchar_t executablePath[MAX_PATH] = {};
-            DWORD length = GetModuleFileNameW(nullptr, executablePath, MAX_PATH);
-            if (length == 0 || length >= MAX_PATH)
-                return false;
-
-            const std::wstring exePath = executablePath;
-            const std::wstring keys[]  =
-            {
-                L"Software\\Classes\\.qbank\\OpenWithProgids",
-                L"Software\\Classes\\QBank.Bank",
-                L"Software\\Classes\\QBank.Bank\\DefaultIcon",
-                L"Software\\Classes\\QBank.Bank\\shell\\open\\command"
-            };
-
-            HKEY key = nullptr;
-
-            // Register OpenWithProgids.
-            if (RegCreateKeyExW(HKEY_CURRENT_USER, keys[0].c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
-                return false;
-
-            LONG result = RegSetValueExW(key, L"QBank.Bank", 0, REG_NONE, nullptr, 0);
-            RegCloseKey(key);
-
-            if (result != ERROR_SUCCESS)
-                return false;
-
-            // Register the ProgID.
-            if (RegCreateKeyExW(HKEY_CURRENT_USER, keys[1].c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
-                return false;
-
-            const wchar_t description[] = L"QBank Bank File";
-            result = RegSetValueExW(key, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(description), sizeof(description));
-
-            if (result == ERROR_SUCCESS)
-            {
-                result = RegSetValueExW(key, L"AppUserModelID", 0, REG_SZ, reinterpret_cast<const BYTE*>(QBANK_APP_ID), sizeof(QBANK_APP_ID));
-            }
-
-            RegCloseKey(key);
-
-            if (result != ERROR_SUCCESS)
-                return false;
-
-            // Register the icon.
-            if (RegCreateKeyExW(HKEY_CURRENT_USER, keys[2].c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
-                return false;
-
-            const std::wstring iconPath = L"\"" + exePath + L"\",0";
-            result = RegSetValueExW(key, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(iconPath.c_str()), static_cast<DWORD>((iconPath.size() + 1) * sizeof(wchar_t)));
-
-            RegCloseKey(key);
-            if (result != ERROR_SUCCESS)
-                return false;
-
-            // Register the open command.
-            if (RegCreateKeyExW(HKEY_CURRENT_USER, keys[3].c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
-                return false;
-
-            const std::wstring command = L"\"" + exePath + L"\" --bank \"%1\"";
-            result = RegSetValueExW(key, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(command.c_str()), static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
-
-            RegCloseKey(key);
-            if (result != ERROR_SUCCESS)
-                return false;
-
-            // Notify Windows Shell about the association changes.
-            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
-            return true;
-        }
-
-        void AddRecentFile(const std::wstring& p_FilePath)
-        {
-            ComPtr<IShellItem> item;
-
-            HRESULT hr = SHCreateItemFromParsingName(p_FilePath.c_str(), nullptr, IID_PPV_ARGS(&item));
-            if (FAILED(hr))
-                return;
-
-            SHARDAPPIDINFO info = {};
-            info.psi            = item.Get();
-            info.pszAppID       = QBANK_APP_ID;
-
-            SHAddToRecentDocs(SHARD_APPIDINFO, &info);
-        }
-
-        bool InitializeWindowsJumpList()
-        {
-            HRESULT hr                 = SetCurrentProcessExplicitAppUserModelID(QBANK_APP_ID);
-            return SUCCEEDED(hr);
-        }
-
-        bool AddJumpListTask(IObjectCollection* p_Tasks, const wchar_t* p_Executable, const wchar_t* p_Title, const wchar_t* p_Arguments, const wchar_t* p_Description)
-        {
-            ComPtr<IShellLinkW> shortcut;
-
-            HRESULT hr = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&shortcut));
-            if (FAILED(hr))
-                return false;
-
-            hr = shortcut->SetPath(p_Executable);
-            if (FAILED(hr))
-                return false;
-
-            hr = shortcut->SetArguments(p_Arguments);
-            if (FAILED(hr))
-                return false;
-
-            // Use the application's icon.
-            hr = shortcut->SetIconLocation(p_Executable, 0);
-            if (FAILED(hr))
-                return false;
-
-            hr = shortcut->SetDescription(p_Description);
-            if (FAILED(hr))
-                return false;
-
-            ComPtr<IPropertyStore> properties;
-
-            hr = shortcut.As(&properties);
-            if (FAILED(hr))
-                return false;
-
-            PROPVARIANT title;
-            PropVariantInit(&title);
-
-            hr = InitPropVariantFromString(p_Title, &title);
-            if (FAILED(hr))
-                return false;
-
-            hr = properties->SetValue(PKEY_Title, title);
-            PropVariantClear(&title);
-
-            if (FAILED(hr))
-                return false;
-
-            hr = properties->Commit();
-            if (FAILED(hr))
-                return false;
-
-            return SUCCEEDED(p_Tasks->AddObject(shortcut.Get()));
-        }
-
-        bool UpdateWindowsJumpList()
-        {
-            ComPtr<ICustomDestinationList> destinationList;
-
-            HRESULT hr = CoCreateInstance(CLSID_DestinationList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&destinationList));
-            if (FAILED(hr))
-                return false;
-
-            hr                         = destinationList->SetAppID(QBANK_APP_ID);
-            if (FAILED(hr))
-                return false;
-
-            UINT maxSlots = 0;
-
-            // Start building the Jump List.
-            ComPtr<IObjectArray> removedItems;
-
-            hr = destinationList->BeginList(&maxSlots, IID_PPV_ARGS(&removedItems));
-            if (FAILED(hr))
-                return false;
-
-            // Add the automatic Recent category.
-            hr = destinationList->AppendKnownCategory(KDC_RECENT);
-            if (FAILED(hr))
-            {
-                destinationList->AbortList();
-                return false;
-            }
-
-            wchar_t executablePath[MAX_PATH] = {};
-            DWORD pathLength                 = GetModuleFileNameW(nullptr, executablePath, MAX_PATH);
-            if (pathLength == 0 || pathLength >= MAX_PATH)
-            {
-                destinationList->AbortList();
-                return false;
-            }
-
-            ComPtr<IObjectCollection> tasks;
-            hr = CoCreateInstance(CLSID_EnumerableObjectCollection, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&tasks));
-            if (FAILED(hr))
-            {
-                destinationList->AbortList();
-                return false;
-            }
-
-            // New Window
-            if (!AddJumpListTask(tasks.Get(), executablePath, L"Nova Janela", L"--new-window", L"Abre uma nova janela do QBank"))
-            {
-                destinationList->AbortList();
-                return false;
-            }
-
-            // Open File
-            if (!AddJumpListTask(tasks.Get(), executablePath, L"Abrir arquivo", L"--open-dialog", L"Abre um arquivo de banco"))
-            {
-                destinationList->AbortList();
-                return false;
-            }
-
-            ComPtr<IObjectArray> taskArray;
-
-            hr = tasks.As(&taskArray);
-            if (FAILED(hr))
-            {
-                destinationList->AbortList();
-                return false;
-            }
-
-            hr = destinationList->AddUserTasks(taskArray.Get());
-            if (FAILED(hr))
-            {
-                destinationList->AbortList();
-                return false;
-            }
-
-            // Commit the new Jump List.
-            return SUCCEEDED(destinationList->CommitList());
-        }
-
-        std::optional<std::wstring> ParseBankArgument(int p_Argc, LPWSTR* p_Argv)
-        {
-            if (!p_Argv)
-                return std::nullopt;
-
-            std::optional<std::wstring> result;
-
-            for (int i = 1; i < p_Argc; ++i)
-            {
-                const std::wstring argument = p_Argv[i];
-
-                if (argument == L"--bank" || argument == L"-b")
-                {
-                    if (i + 1 < p_Argc)
-                        result = p_Argv[++i];
-                    break;
-                }
-            }
-
-            return result;
-        }
-
-        bool HasOpenDialogArgument(int p_Argc, LPWSTR* p_Argv)
-        {
-            if (!p_Argv)
-                return false;
-
-            bool result = false;
-            for (int i = 1; i < p_Argc; ++i)
-            {
-                if (std::wstring(p_Argv[i]) == L"--open-dialog")
-                {
-                    result = true;
-                    break;
-                }
-            }
-            return result;
-        }
-
-        bool HasNewWindowArgument(int p_Argc, LPWSTR* p_Argv)
-        {
-            if (!p_Argv)
-                return false;
-
-            bool result = false;
-            for (int i = 1; i < p_Argc; ++i)
-            {
-                if (std::wstring(p_Argv[i]) == L"--new-window")
-                {
-                    result = true;
-                    break;
-                }
-            }
-
-            return result;
-        }
-
-        bool SetTaskbarDisplayName(HWND p_Window)
-        {
-            ComPtr<IPropertyStore> properties;
-
-            HRESULT hr = SHGetPropertyStoreForWindow(p_Window, IID_PPV_ARGS(&properties));
-            if (FAILED(hr))
-                return false;
-
-            PROPVARIANT value;
-            PropVariantInit(&value);
-
-            hr = InitPropVariantFromString(L"QBank", &value);
-            if (FAILED(hr))
-                return false;
-
-            hr = properties->SetValue(PKEY_AppUserModel_RelaunchDisplayNameResource, value);
-            PropVariantClear(&value);
-
-            if (FAILED(hr))
-                return false;
-
-            return SUCCEEDED(properties->Commit());
-        }
-
-    #endif
-
     } // namespace
 
-    Application::Application(int p_Argc, char** p_Argv)
+    Application::Application(const ApplicationSpec& p_Spec)
     {
         s_Instance = this;
+        m_Spec     = p_Spec;
 
-    #if defined(QB_WINDOWS)
-        m_Paths.ExecutableDirectory = GetExecutableDirectory();
-    #else
-        if (p_Argc > 0 && p_Argv && p_Argv[0] != nullptr)
-        {
-            std::filesystem::path executablePath = std::filesystem::absolute(p_Argv[0]);
-            m_Paths.ExecutableDirectory          = executablePath.parent_path();
-        }
-        else
-            m_Paths.ExecutableDirectory = std::filesystem::current_path();
-    #endif
+        m_Paths.ExecutableDirectory = OS::GetExecutablePath().parent_path();
 
     #if defined(QB_SET_WORKING_DIRECTORY)
         if (!m_Paths.ExecutableDirectory.empty() && std::filesystem::exists(m_Paths.ExecutableDirectory))
@@ -1042,132 +633,19 @@ namespace QB
         m_Paths.WorkingDirectory = std::filesystem::current_path();
     #endif
 
-    m_Paths.BanksDirectory = std::filesystem::absolute(m_Paths.WorkingDirectory / "Banks");
+        m_Paths.BanksDirectory = std::filesystem::absolute(m_Paths.WorkingDirectory / "Banks");
+        m_Session              = ImportAppSession();
 
-    #if defined(QB_WINDOWS)
-        if (!RegisterQBankFileAssociation())
-        {
-            std::cerr << "Failed to register QBank file association!\n";
-        }
-
-        if (!InitializeWindowsJumpList())
-        {
-            std::cerr << "Failed to initialize Windows Jump List!\n";
-        }
-
-        if (!UpdateWindowsJumpList())
-        {
-            std::cerr << "Failed to update Windows Jump List!\n";
-        }
-
-        int argc        = 0;
-        LPWSTR* argv    = CommandLineToArgvW(GetCommandLineW(), &argc);
-        if (argc < 2)
-        {
-            Init(true);
-
-            if (argv)
-                LocalFree(argv);
-            return;
-        }
-
-        bool newWindow  = HasNewWindowArgument(argc, argv);
-        bool openDialog = HasOpenDialogArgument(argc, argv);
-        auto bank       = ParseBankArgument(argc, argv);
-
-        if (argv)
-            LocalFree(argv);
-
-        Init(!newWindow && !openDialog && !bank);
-
-        if (!newWindow)
-        {
-            if (openDialog)
-            {
-                if (auto file       = FileDialog::OpenBankFile(glfwGetWin32Window(m_Window)))
-                {
-                    auto absPath    = std::filesystem::absolute(*file).lexically_normal();
-                    auto absPathStr = absPath.generic_string();
-
-                    if (!absPathStr.empty() && std::filesystem::exists(absPathStr))
-                    {
-                        ImportBank(absPathStr);
-                        ChangeBank(absPathStr);
-
-                        if (m_Bank)
-                            AddRecentFile(absPath.generic_wstring());
-                    }
-                    else
-                    {
-                        std::cerr << "Failed to open the bank path, the file doesn't exist! " << absPathStr << "\n";
-                        m_Bank = &m_Banks["Default"];
-                    }
-                }
-            }
-            else if (bank)
-            {
-                auto absPath    = std::filesystem::absolute(*bank).lexically_normal();
-                auto absPathStr = absPath.generic_string();
-
-                if (!absPathStr.empty() && std::filesystem::exists(absPathStr))
-                {
-                    ImportBank(absPathStr);
-                    ChangeBank(absPathStr);
-
-                    if (m_Bank)
-                        AddRecentFile(absPath.generic_wstring());
-                }
-                else
-                {
-                    std::cerr << "Failed to open the bank path, the file doesn't exist! " << absPathStr << "\n";
-                    m_Bank = &m_Banks["Default"];
-                }
-            }
-        }
-
-    #else
-        std::string bankPath = "";
-
-        for (int i = 0; i < p_Argc; i++)
-        {
-            if (strcmp(p_Argv[i], "--help") == 0 || strcmp(p_Argv[i], "-h") == 0)
-            {
-                std::cout << "Usage: \n";
-                std::cout << "  --help[-h]                   | Show this message.\n";
-                std::cout << "  --bank[-b] [bank_path]       | Open the QBank with the bank path!\n";
-            }
-
-            if (strcmp(p_Argv[i], "--bank") == 0 || strcmp(p_Argv[i], "-b") == 0)
-            {
-                if (i + 1 < p_Argc)
-                    bankPath = std::filesystem::absolute(p_Argv[i + 1]).string();
-                else
-                    std::cout << "Bank path not provided after --bank or -b flag.\n";
-            }
-        }
-
-        Init(bankPath.empty());
-
-        if (!bankPath.empty())
-        {
-            if (std::filesystem::exists(bankPath))
-            {
-                auto absPath        = std::filesystem::absolute(bankPath).lexically_normal().generic_string();
-                ImportBank(absPath);
-                ChangeBank(absPath);
-
-            }
-            else
-                std::cerr << "Failed to open the bank path, the file doesn't exist! " << bankPath << "\n";
-        }
-    #endif
-    }
-
-    Application::Application()
-    {
-        s_Instance = this;
+        if (!m_Session.RegisteredWindowsTasks)
+            OS::RegisterTasks();
 
         Init();
+
+        if (!OS::LoadArguments() && (!m_Session.StartBank.empty() && m_Session.StartBank != "Default"))
+        {
+            ImportBank(m_Session.StartBank);
+            ChangeBank(m_Session.StartBank);
+        }
     }
 
     Application::~Application()
@@ -1189,9 +667,23 @@ namespace QB
 
     void Application::Run()
     {
-        while (!glfwWindowShouldClose(m_Window))
+        m_IsRunning = true;
+
+        while (!glfwWindowShouldClose(m_Window) && m_IsRunning)
         {
             glfwPollEvents();
+
+            {
+                std::scoped_lock<std::mutex> lock(m_EventQueueMutex);
+
+                // Process custom event queue
+                while (m_EventQueue.size() > 0)
+                {
+                    auto& func = m_EventQueue.front();
+                    func();
+                    m_EventQueue.pop();
+                }
+            }
 
             for (auto& [name, panel] : m_Panels)
             {
@@ -1212,123 +704,7 @@ namespace QB
             // UI
             // -------------------------
 
-            BeginDockspace("MyDockspace", "MainDockspace", true, ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoResizeX | ImGuiDockNodeFlags_NoResizeY);
-
-            if (ImGui::BeginMenuBar())
-            {
-                if (ImGui::BeginMenu("Arquivo"))
-                {
-                    if (ImGui::MenuItem("Novo"))
-                    {
-                        m_BankExportWindow = false;
-                        m_BankCreateWindow = true;
-                    }
-
-                    if (ImGui::BeginMenu("Abrir"))
-                    {
-                        if (ImGui::MenuItem("Arquivo..."))
-                        {
-                            std::string path = "";
-                            if (FileDialog::Open({ { "Banks", "*.qbank" } }, "Banks", path) == FileDialogResult::SUCCESS)
-                            {
-                                auto filePath = std::filesystem::absolute(path).lexically_normal().generic_string();
-                                ImportBank(filePath);
-                                ChangeBank(filePath);
-                            }
-                        }
-
-                        if (!m_BankNames.empty())
-                            ImGui::Separator();
-
-                        for (const auto& path : m_BankNames)
-                        {
-                            auto stem = std::filesystem::path(path).stem().string();
-                            if (ImGui::MenuItem(stem.c_str()))
-                            {
-                                auto filePath = std::filesystem::absolute(path).lexically_normal().generic_string();
-                                ImportBank(filePath);
-                                ChangeBank(filePath);
-                            }
-                        }
-
-                        ImGui::EndMenu();
-                    }
-
-                    ImGui::Separator();
-
-                    if (ImGui::MenuItem("Salvar", nullptr, false, m_Bank != nullptr && !m_Bank->Path.empty()))
-                    {
-                        ExportQuestionBank(*m_Bank);
-                    }
-
-                    if (ImGui::MenuItem("Salvar Como"))
-                    {
-                        m_BankCreateWindow = false;
-                        m_BankExportWindow = true;
-                    }
-
-                    ImGui::Separator();
-
-                    if (ImGui::MenuItem("Sair"))
-                    {
-                        glfwSetWindowShouldClose(m_Window, true);
-                    }
-
-                    ImGui::EndMenu();
-                }
-
-                if (ImGui::BeginMenu("Editar"))
-                {
-                    if (ImGui::MenuItem("Adicionar Questão"))
-                    {
-                        m_Panels["QuestionPanel"]->SetActive(true);
-                    }
-
-                    if (ImGui::MenuItem("Imagens"))
-                    {
-                        m_Panels["ImagesPanel"]->SetActive(true);
-                    }
-
-                    if (ImGui::MenuItem("Layouts"))
-                    {
-                        As<Panel, LayoutPanel>(m_Panels["LayoutPanel"])->Open("", true);
-                    }
-
-                    ImGui::EndMenu();
-                }
-
-                if (ImGui::MenuItem("Finalizar Tentativa", nullptr, false, m_Bank != nullptr))
-                {
-                    m_Bank->CurStatus              = {};
-                    m_Bank->CurStatus.TotalAnswers = (int)m_Bank->Questions.size();
-                    for (int i = 0; i < m_Bank->CurStatus.TotalAnswers; i++)
-                    {
-                        auto& question = m_Bank->Questions[i];
-                        bool isCorrect = true;
-
-                        for (auto& answer : question.Answers)
-                        {
-                            EnsureAnswerValue(answer);
-                            if (answer.Type == AnswerType::Mark)
-                            {
-                                const bool selected = Answer::GetValue<bool>(answer.Value);
-                                const bool expected = Answer::IsType<bool>(answer.CorrectAnswer) && Answer::GetValue<bool>(answer.CorrectAnswer);
-                                isCorrect           = isCorrect && (selected == expected);
-                            }
-                            else
-                                isCorrect           = isCorrect && IsAnswerCorrect(answer);
-                        }
-
-                        if (isCorrect)
-                            m_Bank->CurStatus.CorrectAnswers++;
-                        else
-                            m_Bank->CurStatus.IncorrectQuestions.push_back(i);
-                    }
-                    m_Panels["StatsPanel"]->SetActive(true);
-                }
-
-                ImGui::EndMenuBar();
-            }
+            BeginDockspace(ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoResizeX | ImGuiDockNodeFlags_NoResizeY);
 
             SetupDockspace();
 
@@ -1402,7 +778,7 @@ namespace QB
         }
     }
 
-    void Application::Init(bool p_LoadStartBank)
+    void Application::Init()
     {
         if (!glfwInit())
         {
@@ -1410,7 +786,8 @@ namespace QB
             std::exit(-1);
         }
 
-        m_Session  = ImportAppSession();
+        if (m_Spec.CustomTitlebar)
+            glfwWindowHint(GLFW_TITLEBAR, false);
 
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
@@ -1420,11 +797,11 @@ namespace QB
         int width  = 800, height = 600;
         if (!m_Session.Maximize)
         {
-            width  = m_Session.Width;
-            height = m_Session.Height;
+            width  = m_Session.WindowedWidth;
+            height = m_Session.WindowedHeight;
         }
         
-        m_Window   = glfwCreateWindow(width, height, "QBank", nullptr, nullptr);
+        m_Window   = glfwCreateWindow(width, height, m_AppName.c_str(), nullptr, nullptr);
         if (!m_Window)
         {
             std::cerr << "Failed to create GLFW window\n";
@@ -1432,21 +809,7 @@ namespace QB
             std::exit(-1);
         }
 
-    #if defined(QB_WINDOWS)
-        {
-            HWND hwnd           = glfwGetWin32Window(m_Window);
-            SetTaskbarDisplayName(hwnd);
-
-            HINSTANCE hInstance = GetModuleHandle(NULL);
-            HICON hIcon         = LoadIconW(hInstance, MAKEINTRESOURCE(IDI_APP_ICON));
-            if (hIcon)
-            {
-                SendMessage(hwnd, WM_SETICON, ICON_BIG,    (LPARAM)hIcon);
-                SendMessage(hwnd, WM_SETICON, ICON_SMALL,  (LPARAM)hIcon);
-                SendMessage(hwnd, WM_SETICON, ICON_SMALL2, (LPARAM)hIcon);
-            }
-        }
-    #endif
+        OS::SetWindowIcon(m_Window);
 
         glfwMakeContextCurrent(m_Window);
         glfwSwapInterval(1);
@@ -1464,9 +827,15 @@ namespace QB
 
         glfwSetWindowSizeCallback(m_Window, [](GLFWwindow* p_Window, int p_Width, int p_Height)
         {
-            Application& data = *(Application*)glfwGetWindowUserPointer(p_Window);
-            data.m_Session.Width = p_Width;
-            data.m_Session.Height = p_Height;
+            Application& data             = *(Application*)glfwGetWindowUserPointer(p_Window);
+            data.m_Session.Width          = p_Width;
+            data.m_Session.Height         = p_Height;
+
+            if (glfwGetWindowAttrib(p_Window, GLFW_MAXIMIZED) == GLFW_FALSE)
+            {
+                data.m_Session.WindowedWidth  = p_Width;
+                data.m_Session.WindowedHeight = p_Height;
+            }
         });
 
         glfwSetWindowMaximizeCallback(m_Window, [](GLFWwindow* p_Window, int p_Maximize)
@@ -1474,6 +843,15 @@ namespace QB
             Application& data = *(Application*)glfwGetWindowUserPointer(p_Window);
             data.m_Session.Maximize = p_Maximize == GLFW_TRUE;
         });
+
+        if (m_Spec.CustomTitlebar)
+        {
+            glfwSetTitlebarHitTestCallback(m_Window, [](GLFWwindow* p_Window, int p_X, int p_Y, int* p_Hit)
+            {
+                Application& data = *(Application*)glfwGetWindowUserPointer(p_Window);
+                *p_Hit            = data.m_TitlebarHovered;
+            });
+        }
 
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
@@ -1485,16 +863,26 @@ namespace QB
         io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;         // Enable Multi-Viewport / Platform Windows
         io.ConfigFlags |= ImGuiConfigFlags_DpiEnableScaleViewports;
         io.ConfigFlags |= ImGuiConfigFlags_DpiEnableScaleFonts;
-        io.ConfigFlags |= ImGuiConfigFlags_DpiEnableScaleViewports;
 
-        ImGui::StyleColorsDark();
+        UI::ThemeManager::SubmitTheme("Default",    UI::Theme::GetDarkTheme()      );
+        UI::ThemeManager::SubmitTheme("Lotus",      UI::Theme::GetLotusTheme()     );
+        UI::ThemeManager::SubmitTheme("Violeta",    UI::Theme::GetVioletTheme()    );
+        UI::ThemeManager::SubmitTheme("Escuro",     UI::Theme::GetDarkTheme()      );
+        UI::ThemeManager::SubmitTheme("Claro",      UI::Theme::GetLightTheme()     );
+        UI::ThemeManager::SubmitTheme("Oceano",     UI::Theme::GetOceanTheme()     );
+        UI::ThemeManager::SubmitTheme("Floresta",   UI::Theme::GetForestTheme()    );
+        UI::ThemeManager::SubmitTheme("Terracota",  UI::Theme::GetTerracottaTheme());
+        UI::ThemeManager::SubmitTheme("Meia-noite", UI::Theme::GetMidnightTheme()  );
+        UI::ThemeManager::SubmitTheme("Sakura",     UI::Theme::GetSakuraTheme()    );
 
-        ImFontConfig icons_config     = {};
-        icons_config.MergeMode        = false;
-        icons_config.PixelSnapH       = true;
-        icons_config.OversampleH      = icons_config.OversampleV = 1;
-        icons_config.GlyphMinAdvanceX = 4.0f;
-        icons_config.SizePixels       = 12.0f;
+        UI::ThemeManager::BindTheme(m_Session.Theme);
+
+        ImFontConfig fontConfig = {};
+        fontConfig.MergeMode        = false;
+        fontConfig.PixelSnapH       = true;
+        fontConfig.OversampleH      = fontConfig.OversampleV = 1;
+        fontConfig.GlyphMinAdvanceX = 4.0f;
+        fontConfig.SizePixels       = 12.0f;
 
         static const ImWchar ranges[] = {
             0x0020, 0x00FF, // Basic Latin + Latin Supplement
@@ -1508,9 +896,26 @@ namespace QB
 
         io.FontGlobalScale = 1.0f;
         float fontSize     = 16.0f;
-        auto regular       = io.Fonts->AddFontFromMemoryCompressedTTF(RobotoRegular_compressed_data, RobotoRegular_compressed_size, fontSize,        &icons_config, ranges);
-        auto medium        = io.Fonts->AddFontFromMemoryCompressedTTF(RobotoMedium_compressed_data,  RobotoMedium_compressed_size,  fontSize * 0.8f, &icons_config, ranges);
-        auto bold          = io.Fonts->AddFontFromMemoryCompressedTTF(RobotoBold_compressed_data,    RobotoBold_compressed_size,    fontSize + 2.0f, &icons_config, ranges);
+        auto regular       = io.Fonts->AddFontFromMemoryCompressedTTF(RobotoRegular_compressed_data, RobotoRegular_compressed_size, fontSize,        &fontConfig, ranges);
+
+        ImFont* mdFont = nullptr;
+        {
+            static const ImWchar iconsRanges[] = { ICON_MIN_MDI, ICON_MAX_MDI, 0 };
+            ImFontConfig iconsConfig;
+            // merge in icons from Font Awesome
+            iconsConfig.MergeMode              = true;
+            iconsConfig.PixelSnapH             = true;
+            iconsConfig.GlyphOffset.y          = 1.0f;
+            iconsConfig.OversampleH            = iconsConfig.OversampleV = 1;
+            iconsConfig.GlyphMinAdvanceX       = 4.0f;
+            iconsConfig.SizePixels             = 12.0f;
+
+            mdFont = io.Fonts->AddFontFromMemoryCompressedTTF(g_MaterialDesign, g_MaterialDesignSize, fontSize, &iconsConfig, iconsRanges);
+        }
+
+        auto medium        = io.Fonts->AddFontFromMemoryCompressedTTF(RobotoMedium_compressed_data,  RobotoMedium_compressed_size,  fontSize * 0.8f, &fontConfig, ranges);
+        auto bold          = io.Fonts->AddFontFromMemoryCompressedTTF(RobotoBold_compressed_data,    RobotoBold_compressed_size,    fontSize + 2.0f, &fontConfig, ranges);
+
 
         io.Fonts->TexGlyphPadding          = 1;
         for (int n = 0; n < io.Fonts->Sources.Size; n++)
@@ -1520,6 +925,7 @@ namespace QB
         }
 
         FontManager::AppendFont("Regular", regular);
+        FontManager::AppendFont("Icons", mdFont);
         FontManager::AppendFont("Medium",  medium);
         FontManager::AppendFont("Bold",    bold);
         FontManager::SetDefaultFont("Regular");
@@ -1544,30 +950,54 @@ namespace QB
         }
 
         m_Banks.try_emplace("Default");
-        m_Banks["Default"].Path = "Default";
-
-        if (p_LoadStartBank && !m_Session.StartBank.empty())
-        {
-            if (m_Session.StartBank == "Default")
-                m_Bank = &m_Banks["Default"];
-            else
-            {
-                ImportBank(m_Session.StartBank, false);
-                ChangeBank(m_Session.StartBank);
-            }
-        }
-        else
-        {
-            m_Session.StartBank = "";
-        }
-
-        if (!m_Bank)
-            m_Bank = &m_Banks["Default"];
+        m_Banks["Default"].Path   = "Default";
+        m_Bank                    = &m_Banks["Default"];
 
         m_ExternalDragDrop.Initialize(m_Window);
 
-        uint32_t whiteTextureData = 0xffffffff;
-        m_WhiteImage              = Image::Create({}, (uint8_t*)&whiteTextureData, sizeof(uint32_t));
+        //uint32_t textureData = 0xffffffff;
+        uint32_t textureData = UI::ThemeManager::GetCurrentTheme().Grip;
+        m_WhiteImage         = Image::Create({}, (uint8_t*)&textureData, sizeof(uint32_t));
+
+        if (m_Spec.CustomTitlebar)
+        {
+            // because of the removal of the title bar, the size needs to be updated to the actual window size
+            glfwGetWindowSize(m_Window, &m_Session.Width, &m_Session.Height);
+            if (!m_Session.Maximize && (m_Session.Width != m_Session.WindowedWidth || m_Session.Height != m_Session.WindowedHeight))
+            {
+                glfwGetWindowSize(m_Window, &m_Session.WindowedWidth, &m_Session.WindowedHeight);
+            }
+
+            ImageData result     = {};
+            if (LoadImageFromMemory(g_LogoIcon, g_LogoIconSize, result))
+                m_Icons.Logo     = Image::Create(result.Data, result.Width, result.Height);
+            else
+                m_Icons.Logo     = m_WhiteImage;
+
+            result               = {};
+            if (LoadImageFromMemory(g_TitlebarCloseIcon, g_TitlebarCloseIconSize, result))
+                m_Icons.Close    = Image::Create(result.Data, result.Width, result.Height);
+            else
+                m_Icons.Close    = m_WhiteImage;
+
+            result               = {};
+            if (LoadImageFromMemory(g_TitlebarMinimizeIcon, g_TitlebarMinimizeIconSize, result))
+                m_Icons.Minimize = Image::Create(result.Data, result.Width, result.Height);
+            else
+                m_Icons.Minimize = m_WhiteImage;
+
+            result               = {};
+            if (LoadImageFromMemory(g_TitlebarMaximizeIcon, g_TitlebarMaximizeIconSize, result))
+                m_Icons.Maximize = Image::Create(result.Data, result.Width, result.Height);
+            else
+                m_Icons.Maximize = m_WhiteImage;
+
+            result               = {};
+            if (LoadImageFromMemory(g_TitlebarRestoreIcon, g_TitlebarRestoreIconSize, result))
+                m_Icons.Restore  = Image::Create(result.Data, result.Width, result.Height);
+            else
+                m_Icons.Restore  = m_WhiteImage;
+        }
 
         #define CREATE_PANEL(panel) m_Panels[#panel] = std::make_shared<panel>();
 
@@ -1637,6 +1067,7 @@ namespace QB
                 ExportQuestionBank(m_Banks[path]);
                 ChangeBank(path);
 
+                m_Session.Editable = true;
                 m_BankCreateWindow = false;
                 buffer[0]          = '\0';
             }
@@ -1677,9 +1108,9 @@ namespace QB
 
         if (m_Bank)
         {
-            float categoriesHeight = std::max(CalculateCategoryButtonsHeight(m_Bank->Categories, ImGui::GetContentRegionAvail().x), PADDING * 2.0f) + 5.0f;
+            float categoriesHeight = std::max(UI::CalculateCategoryButtonsHeight(m_Bank->Categories, ImGui::GetContentRegionAvail().x), UI::PADDING * 2.0f) + 5.0f;
             ImGui::BeginChild("Categories", ImVec2(0, categoriesHeight));
-            DrawCategoryButtons(m_Bank->Categories, ImGui::GetContentRegionAvail().x, m_CategorySelected, m_FilteredQuestions, true);
+            UI::DrawCategoryButtons(m_Bank->Categories, ImGui::GetContentRegionAvail().x, m_CategorySelected, m_FilteredQuestions, true, m_Session.Editable);
             ImGui::EndChild();
 
             if (m_FilteredQuestions.empty() && !m_CategorySelected.empty())
@@ -1724,17 +1155,341 @@ namespace QB
         ImGui::Begin("SideMenu");
 
         const char* text         = "Bancos";
-        const float buttonWidth  = SIDEBAR_WIDTH;
+        const float buttonWidth  = UI::SIDEBAR_WIDTH;
         const float buttonHeight = ImGui::CalcTextSize(text).x + 20.0f;
 
         auto banksPanel = m_Panels["BanksPanel"]->IsActive();
-        if (VerticalButton(text, ImVec2(buttonWidth, buttonHeight), banksPanel))
+        if (UI::VerticalButton(text, ImVec2(buttonWidth, buttonHeight), banksPanel))
         {
             m_Panels["BanksPanel"]->SetActive(!banksPanel);
         }
 
         ImGui::End();
         ImGui::PopStyleVar(3);
+    }
+
+    void Application::UIDrawTitlebar()
+    {
+        const auto& theme            = UI::ThemeManager::GetCurrentTheme();
+
+        const bool isMaximized       = m_Session.Maximize;
+        float titlebarVerticalOffset = 3.0f;
+        const ImVec2 windowPadding   = ImGui::GetCurrentWindow()->WindowPadding;
+
+        ImGui::SetCursorPos(ImVec2(windowPadding.x, windowPadding.y + titlebarVerticalOffset));
+        const ImVec2 regionAvail     = ImGui::GetContentRegionAvail();
+        const ImVec2 titlebarMin     = ImGui::GetCursorScreenPos();
+        const ImVec2 titlebarMax     = { titlebarMin.x + regionAvail.x, titlebarMin.y + UI::TITLEBAR_HEIGHT };
+
+        auto* fgDrawList             = ImGui::GetForegroundDrawList();
+
+        // Logo
+        {
+            const int logoWidth        = 48;
+            const int logoHeight       = 48;
+            const ImVec2 logoOffset    = { 16.0f + windowPadding.x,  windowPadding.y + titlebarVerticalOffset };
+            const ImVec2 logoRectStart = { ImGui::GetItemRectMin().x + logoOffset.x, ImGui::GetItemRectMin().y + logoOffset.y };
+            const ImVec2 logoRectMax   = { logoRectStart.x + logoWidth, logoRectStart.y + logoHeight };
+            fgDrawList->AddImage(m_Icons.Logo->GetID(), logoRectStart, logoRectMax);
+        }
+
+        ImGui::BeginHorizontal("Titlebar", { ImGui::GetWindowWidth() - windowPadding.y * 2.0f, ImGui::GetFrameHeightWithSpacing() });
+
+        static float moveOffsetX;
+        static float moveOffsetY;
+        const float buttonsAreaWidth = 174;
+
+        ImGui::SetCursorPos(ImVec2(windowPadding.x, windowPadding.y + titlebarVerticalOffset)); // Reset cursor pos
+
+        ImGui::SetNextItemAllowOverlap();
+        ImGui::InvisibleButton("##titleBarDragZone", ImVec2(regionAvail.x - buttonsAreaWidth, UI::TITLEBAR_HEIGHT));
+
+        m_TitlebarHovered         = ImGui::IsItemHovered();
+        if (isMaximized)
+        {
+            float windowMousePosY = ImGui::GetMousePos().y - ImGui::GetCursorScreenPos().y;
+            if (windowMousePosY >= 0.0f && windowMousePosY <= 5.0f)
+                m_TitlebarHovered = true; // Account for the top-most pixels which don't register
+        }
+
+        // Draw Menubar
+        {
+            ImGui::SuspendLayout();
+            {
+                const float logoHorizontalOffset = 16.0f * 2.0f + 48.0f + windowPadding.x;
+                ImGui::SetCursorPos(ImVec2(logoHorizontalOffset, 6.0f + titlebarVerticalOffset));
+                UIDrawMenubar();
+
+                if (ImGui::IsItemHovered())
+                    m_TitlebarHovered = false;
+            }
+
+            ImGui::ResumeLayout();
+        }
+
+        {
+            // Centered Window title
+            ImGui::PushStyleColor(ImGuiCol_Text, theme.MenuBarText);
+            ImVec2 currentCursorPos = ImGui::GetCursorPos();
+            ImVec2 textSize = ImGui::CalcTextSize(m_AppName.c_str());
+            ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() * 0.5f - textSize.x * 0.5f, 2.0f + windowPadding.y + 6.0f));
+            ImGui::Text("%s", m_AppName.c_str()); // Draw title
+            ImGui::SetCursorPos(currentCursorPos);
+            ImGui::PopStyleColor();
+        }
+       
+        // Window buttons
+        {
+            ImGui::SuspendLayout();
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { 0.0f, 0.0f });
+
+            ImGui::SetCursorPos({ regionAvail.x - buttonsAreaWidth + (isMaximized ? windowPadding.x : -windowPadding.x), titlebarVerticalOffset });
+
+            const float buttonWidth  = UI::TITLEBAR_HEIGHT;
+            const float buttonHeight = UI::TITLEBAR_HEIGHT - 3.0f;
+            ImGui::PushStyleColor(ImGuiCol_Button,        theme.TitlebarItemBg);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, theme.TitlebarItemHoveredBg);
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive,  theme.TitlebarItemActiveBg);
+
+            // Minimize Button
+            {
+                const float iconWidth  = (float)m_Icons.Minimize->GetWidth();
+                const float iconHeight = (float)m_Icons.Minimize->GetHeight();
+                if (UI::ImageButtonN(m_Icons.Minimize, { buttonWidth, buttonHeight}, { iconWidth, iconHeight }))
+                {
+                    QueueEvent([window = m_Window]() { glfwIconifyWindow(window); });
+                }
+            }
+
+            // Maximize Button
+            ImGui::SameLine();
+            {
+                const float iconWidth  = (float)m_Icons.Maximize->GetWidth();
+                const float iconHeight = (float)m_Icons.Maximize->GetHeight();
+                if (UI::ImageButtonN(isMaximized ? m_Icons.Restore : m_Icons.Maximize, { buttonWidth, buttonHeight }, { iconWidth, iconHeight }))
+                {
+                    Application::Get().QueueEvent([isMaximized, window = m_Window]()
+                    {
+                        if (isMaximized)
+                            glfwRestoreWindow(window);
+                        else
+                            glfwMaximizeWindow(window);
+                    });
+                }
+            }
+
+            // Close Button
+            ImGui::SameLine();
+            {
+                const float iconWidth  = (float)m_Icons.Close->GetWidth();
+                const float iconHeight = (float)m_Icons.Close->GetHeight();
+                if (UI::ImageButtonN(m_Icons.Close, { buttonWidth, buttonHeight }, { iconWidth, iconHeight }))
+                {
+                    Application::Get().Close();
+                }
+            }
+
+            ImGui::PopStyleColor(3);
+            ImGui::PopStyleVar();
+            ImGui::ResumeLayout();
+        }
+
+        ImGui::EndHorizontal();
+    }
+
+    void Application::UIDrawMenubar()
+    {
+        const auto& theme = UI::ThemeManager::GetCurrentTheme();
+
+        auto menubarFunc = [&]()
+        {
+            if (UI::BeginMenu("Arquivo"))
+            {
+                if (UI::MenuItem("Novo", ICON_MDI_FILE_PLUS))
+                {
+                    m_BankExportWindow = false;
+                    m_BankCreateWindow = true;
+                }
+
+                if (UI::BeginMenu("Abrir", ICON_MDI_FILE_IMPORT))
+                {
+                    if (UI::MenuItem("Procurar...", ICON_MDI_FILE_SEARCH))
+                    {
+                        std::filesystem::path path = "";
+                        if (FileDialog::Open({ { L"Banks", L"*.qbank" } }, m_Paths.BanksDirectory, path) == FileDialogResult::SUCCESS)
+                        {
+                            auto filePath = path.lexically_normal().generic_string();
+                            ImportBank(filePath);
+                            ChangeBank(filePath);
+                        }
+                    }
+
+                    if (!m_BankNames.empty())
+                        ImGui::Separator();
+
+                    for (const auto& path : m_BankNames)
+                    {
+                        auto stem = std::filesystem::path(path).stem().string();
+                        if (UI::MenuItem(stem.c_str(), ICON_MDI_FILE))
+                        {
+                            auto filePath = std::filesystem::absolute(path).lexically_normal().generic_string();
+                            ImportBank(filePath);
+                            ChangeBank(filePath);
+                        }
+                    }
+
+                    ImGui::EndMenu();
+                }
+
+                ImGui::Separator();
+
+                if (UI::MenuItem("Salvar", ICON_MDI_CONTENT_SAVE, nullptr, 4.0f, false, m_Bank != nullptr && !m_Bank->Path.empty()))
+                {
+                    ExportQuestionBank(*m_Bank);
+                }
+
+                if (UI::MenuItem("Salvar Como", ICON_MDI_CONTENT_SAVE_EDIT))
+                {
+                    m_BankCreateWindow = false;
+                    m_BankExportWindow = true;
+                }
+
+                ImGui::Separator();
+
+                if (UI::MenuItem("Sair", ICON_MDI_EXIT_RUN))
+                {
+                    Close();
+                }
+
+                ImGui::EndMenu();
+            }
+
+            if (UI::BeginMenu("Ferramentas"))
+            {
+                if (UI::MenuItem("Adicionar Questão", ICON_MDI_OPEN_IN_NEW, nullptr, 4.0f, m_Panels["QuestionPanel"]->IsActive(), m_Session.Editable))
+                {
+                    m_Panels["QuestionPanel"]->SetActive(true);
+                }
+
+                if (UI::MenuItem("Novo Layout", ICON_MDI_OPEN_IN_NEW, nullptr, 4.0f, m_Panels["LayoutPanel"]->IsActive(), m_Session.Editable))
+                {
+                    As<LayoutPanel>(m_Panels["LayoutPanel"])->Open("", true);
+                }
+
+                ImGui::Separator();
+
+                if (UI::MenuItem("Imagens", ICON_MDI_OPEN_IN_NEW))
+                {
+                    m_Panels["ImagesPanel"]->SetActive(true);
+                }
+
+                if (UI::BeginMenu("Temas"))
+                {
+                    for (const auto& [name, theme] : UI::ThemeManager::GetThemes())
+                    {
+                        if (name == "Default")
+                            continue;
+
+                        constexpr float PreviewSize     = 18.0f;
+                        constexpr float PreviewPadding  = 5.0f;
+                        constexpr float PreviewRounding = 4.0f;
+                        const ImVec2 cursorPos          = ImGui::GetCursorScreenPos();
+                        const float itemHeight          = ImGui::GetFrameHeight();
+
+                        const ImVec2 previewMin(cursorPos.x + PreviewPadding, cursorPos.y - 3.6f + (itemHeight - PreviewSize) * 0.5f);
+                        const ImVec2 previewMax(previewMin.x + PreviewSize, previewMin.y + PreviewSize);
+
+                        ImDrawList* drawList     = ImGui::GetWindowDrawList();
+                        const float stripeHeight = PreviewSize / 3.0f;
+
+                        // Titlebar
+                        drawList->AddRectFilled(previewMin, ImVec2(previewMax.x, previewMin.y + stripeHeight), theme.TitlebarBg, PreviewRounding, ImDrawFlags_RoundCornersTop);
+
+                        // Window background
+                        drawList->AddRectFilled(ImVec2(previewMin.x, previewMin.y + stripeHeight), ImVec2(previewMax.x, previewMin.y + stripeHeight * 2.0f), theme.WindowBg);
+
+                        // Interactive items
+                        drawList->AddRectFilled(ImVec2(previewMin.x, previewMin.y + stripeHeight * 2.0f), previewMax, theme.ItemBg, PreviewRounding, ImDrawFlags_RoundCornersBottom);
+
+                        // Border
+                        drawList->AddRect(previewMin, previewMax, IM_COL32(128, 128, 128, 180), PreviewRounding);
+
+                        // Reserve space for the preview before the menu item.
+                        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + PreviewSize + PreviewPadding * 2.0f);
+                        if (UI::MenuItem(name.c_str(), nullptr, nullptr, 4.0f, name == UI::ThemeManager::GetCurrentThemeName()))
+                        {
+                            QueueEvent([&, name]()
+                            {
+                                if (UI::ThemeManager::BindTheme(name))
+                                {
+                                    m_Session.Theme      = name;
+                                    uint32_t textureData = UI::ThemeManager::GetCurrentTheme().Grip;
+                                    m_WhiteImage         = Image::Create({}, (uint8_t*)&textureData, sizeof(uint32_t));
+                                }
+                            });
+                        }
+                    }
+
+                    ImGui::EndMenu();
+                }
+
+                ImGui::Separator();
+
+                if (UI::MenuItem("Modo de Edição", ICON_MDI_SQUARE_EDIT_OUTLINE, nullptr, 4.0f, m_Session.Editable))
+                {
+                    m_Session.Editable = !m_Session.Editable;
+                }
+
+                ImGui::EndMenu();
+            }
+
+            if (UI::MenuItem("Finalizar Tentativa", nullptr, nullptr, 4.0f, false, m_Bank != nullptr) && m_Bank)
+            {
+                m_Bank->CurStatus = {};
+                m_Bank->CurStatus.TotalAnswers = (int)m_Bank->Questions.size();
+                for (int i = 0; i < m_Bank->CurStatus.TotalAnswers; i++)
+                {
+                    auto& question = m_Bank->Questions[i];
+                    bool isCorrect = true;
+
+                    for (auto& answer : question.Answers)
+                    {
+                        EnsureAnswerValue(answer);
+                        if (answer.Type == AnswerType::Mark)
+                        {
+                            const bool selected = Answer::GetValue<bool>(answer.Value);
+                            const bool expected = Answer::IsType<bool>(answer.CorrectAnswer) && Answer::GetValue<bool>(answer.CorrectAnswer);
+                            isCorrect = isCorrect && (selected == expected);
+                        }
+                        else
+                            isCorrect = isCorrect && IsAnswerCorrect(answer);
+                    }
+
+                    if (isCorrect)
+                        m_Bank->CurStatus.CorrectAnswers++;
+                    else
+                        m_Bank->CurStatus.IncorrectQuestions.push_back(i);
+                }
+                m_Panels["StatsPanel"]->SetActive(true);
+            }
+        };
+
+        if (m_Spec.CustomTitlebar)
+        {
+            const ImVec2 cursor = ImGui::GetCursorPos();
+            const ImRect menuBarRect(cursor, cursor + ImVec2(ImGui::GetContentRegionAvail().x, ImGui::GetFrameHeightWithSpacing()));
+            if (UI::BeginMenubar(menuBarRect))
+            {
+                menubarFunc();
+
+                UI::EndMenubar();
+            }
+        }
+        else if (ImGui::BeginMenuBar())
+        {
+            menubarFunc();
+            ImGui::EndMenuBar();
+        }
     }
 
     void Application::ShowImage(uint64_t p_Image, float p_Width, float p_Heigt, float p_Rounding)
@@ -1767,7 +1522,7 @@ namespace QB
         ImVec2 cursor         = ImGui::GetCursorScreenPos();
         ImDrawList* drawList  = ImGui::GetWindowDrawList();
 
-        ImU32 backgroundColor = IM_COL32(30, 30, 30, 255);
+        ImU32 backgroundColor = ImGui::GetColorU32(ImGuiCol_FrameBg);
 
         drawList->AddRectFilled(
             cursor,
@@ -1811,7 +1566,7 @@ namespace QB
 
     void Application::SetupDockspace()
     {
-        ImGuiID dockspaceID = ImGui::GetID("MyDockspace");
+        ImGuiID dockspaceID = ImGui::GetID(m_DockspaceID.c_str());
 
         static bool first = true;
         if (first)
@@ -1829,7 +1584,7 @@ namespace QB
             ImGuiID leftID;
             ImGuiID centerID;
 
-            const float sidebarWidth = SIDEBAR_WIDTH;
+            const float sidebarWidth = UI::SIDEBAR_WIDTH;
             const float ratio        = sidebarWidth / viewport->WorkSize.x;
 
             ImGui::DockBuilderSplitNode(
@@ -1852,14 +1607,15 @@ namespace QB
         if (p_AbsPath.empty())
             return;
 
-        if (p_AbsPath == "Default")
+        auto filePath = std::filesystem::path(p_AbsPath).lexically_normal();
+        if (p_AbsPath == "Default" || filePath.filename() == "Default")
         {
             m_Banks.try_emplace("Default");
             m_Banks["Default"].Path = "Default";
             return;
         }
 
-        const std::string path  = NormalizeBankPath(p_AbsPath);
+        const std::string path  = filePath.generic_string();
 
         Bank importedBank       = ImportQuestionBank(path);
         if (importedBank.Path.empty())
@@ -1895,7 +1651,8 @@ namespace QB
 
     void Application::ChangeBank(const std::string& p_AbsPath)
     {
-        if (p_AbsPath == "Default")
+        auto filePath = std::filesystem::path(p_AbsPath).lexically_normal();
+        if (p_AbsPath == "Default" || filePath.filename() == "Default" || p_AbsPath.empty())
         {
             auto defaultBank = m_Banks.find("Default");
             if (defaultBank != m_Banks.end())
@@ -1908,7 +1665,7 @@ namespace QB
             return;
         }
 
-        const std::string path = NormalizeBankPath(p_AbsPath);
+        const std::string path = filePath.generic_string();
         auto it                 = m_Banks.find(path);
         if (it == m_Banks.end() && std::filesystem::exists(path))
         {
@@ -2031,18 +1788,20 @@ namespace QB
     {
         ImGui::PushID((int)p_Question.ID);
 
+        const auto& theme = UI::ThemeManager::GetCurrentTheme();
+
         bool open = ImGui::TreeNodeEx(("Questão " + std::to_string(p_Question.ID)).c_str(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_Bullet);
-        if (p_IsEditing)
+        if (p_IsEditing && m_Session.Editable)
         {
             ImGui::SameLine();
-            if (ImGui::Button("Editar"))
+            if (ImGui::Button(ICON_MDI_SQUARE_EDIT_OUTLINE))
             {
                 const int questionIndex = static_cast<int>(&p_Question - m_Bank->Questions.data());
-                As<Panel, QuestionPanel>(m_Panels["QuestionPanel"])->SetQuestionToEdit(questionIndex);
+                As<QuestionPanel>(m_Panels["QuestionPanel"])->SetQuestionToEdit(questionIndex);
                 m_Panels["QuestionPanel"]->SetActive(true);
             }
             ImGui::SameLine();
-            if (ImGui::Button("Deletar"))
+            if (ImGui::Button(ICON_MDI_DELETE_FOREVER))
             {
                 p_QuestionToDelete = p_Question.ID;
             }
@@ -2057,15 +1816,12 @@ namespace QB
 
             layout.Normalize();
 
-            float questionDetailsHeight = CalculateQuestionDetailsHeight(p_Question, ImGui::GetContentRegionAvail().x);
+            float questionDetailsHeight = UI::CalculateQuestionDetailsHeight(p_Question, ImGui::GetContentRegionAvail().x);
             questionDetailsHeight       = p_Question.Image != 0 ? questionDetailsHeight + std::max(layout.ImageSize.y, 32.0f) : questionDetailsHeight;
 
             ImGui::BeginChild("##QuestionDetails", ImVec2(0, questionDetailsHeight), true);
             {
-                if (p_FilteredIfNeeded)
-                    DrawCategoryButtons(p_Question.Categories, ImGui::GetContentRegionAvail().x, m_CategorySelected, m_FilteredQuestions);
-                else
-                    DrawCategoryButtons(p_Question.Categories, ImGui::GetContentRegionAvail().x, false);
+                UI::DrawCategoryButtons(p_Question.Categories, ImGui::GetContentRegionAvail().x, m_CategorySelected, m_FilteredQuestions, false, m_Session.Editable, p_FilteredIfNeeded);
 
                 auto questionImage = m_Bank->Images.find(p_Question.Image);
                 if (p_Question.Image != 0 && questionImage != m_Bank->Images.end() && questionImage->second)
@@ -2085,7 +1841,7 @@ namespace QB
                 if (!p_Question.Text.empty())
                 {
                     const auto availableSize = ImGui::GetContentRegionAvail();
-                    float wrappedHeight      = CalculateWrappedTextHeight(p_Question.Text, availableSize.x, PADDING);
+                    float wrappedHeight      = UI::CalculateWrappedTextHeight(p_Question.Text, availableSize.x, UI::PADDING);
                     const ImVec2 textSize    = {
                         layout.TextSize.x > 0.0f ? std::min(layout.TextSize.x, availableSize.x)       : availableSize.x,
                         layout.TextSize.y > 0.0f ? std::clamp(layout.TextSize.y, 0.0f, wrappedHeight) : wrappedHeight
@@ -2093,7 +1849,7 @@ namespace QB
 
                     ImGui::BeginChild("##QuestionInfo", { availableSize.x, wrappedHeight }, true);
 
-                    ImGui::SetCursorPos(ImVec2(PADDING, PADDING));
+                    ImGui::SetCursorPos(ImVec2(UI::PADDING, UI::PADDING));
 
                     if (textSize.x < availableSize.x)
                         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (availableSize.x - textSize.x) * 0.5f);
@@ -2103,7 +1859,7 @@ namespace QB
                     else if (textSize.y > wrappedHeight)
                         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (textSize.y - wrappedHeight) * 0.5f);
 
-                    ImGui::PushTextWrapPos(availableSize.x - PADDING - ((availableSize.x - textSize.x) * 0.5f));
+                    ImGui::PushTextWrapPos(availableSize.x - UI::PADDING - ((availableSize.x - textSize.x) * 0.5f));
                     ImGui::TextUnformatted(p_Question.Text.c_str());
                     ImGui::PopTextWrapPos();
 
@@ -2153,33 +1909,33 @@ namespace QB
                                 {
                                     const bool selected = Answer::GetValue<bool>(answer.Value);
                                     const bool expected = Answer::IsType<bool>(answer.CorrectAnswer) && Answer::GetValue<bool>(answer.CorrectAnswer);
-                                    isCorrect           = isCorrect && (selected == expected);
+                                    isCorrect           = expected || (selected && expected);
                                 }
                                 else if (auto correctAnswer = std::get_if<std::string>(&answer.CorrectAnswer))
                                 {
                                     auto answerValue    = Answer::GetIfValue<std::string>(answer.Value);
-                                    isCorrect           = correctAnswer->empty() || (answerValue && correctAnswer->find(*answerValue) != std::string::npos);
+                                    isCorrect           = correctAnswer->empty() || (answerValue && *answerValue == *correctAnswer);
                                 }
                                 else
-                                    isCorrect = isCorrect && IsAnswerCorrect(answer);
+                                    isCorrect           = IsAnswerCorrect(answer);
 
                                 if (isCorrect)
-                                    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(0, 255, 0, 255));
+                                    ImGui::PushStyleColor(ImGuiCol_Text, theme.TextSuccess);
                                 else
-                                    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 0, 0, 255));
+                                    ImGui::PushStyleColor(ImGuiCol_Text, theme.TextError);
 
                                 ImGui::BeginDisabled();
-                            }
-
-                            if (answer.Type == AnswerType::Mark && Answer::IsType<bool>(answer.Value))
-                            {
-                                ImGui::Checkbox("", &Answer::GetValue<bool>(answer.Value));
-                                ImGui::SameLine();
                             }
 
                             if (p_Question.Answers.size() > 1ull)
                             {
                                 ImGui::Text("(%c)", 'A' + static_cast<char>(index));
+                                ImGui::SameLine();
+                            }
+
+                            if (answer.Type == AnswerType::Mark && Answer::IsType<bool>(answer.Value))
+                            {
+                                ImGui::Checkbox("", &Answer::GetValue<bool>(answer.Value));
                                 ImGui::SameLine();
                             }
 
@@ -2252,12 +2008,12 @@ namespace QB
             {
                 ImGui::Text("Explicação:");
 
-                float height = CalculateWrappedTextHeight(p_Question.Explanation, ImGui::GetContentRegionAvail().x, PADDING);
+                float height = UI::CalculateWrappedTextHeight(p_Question.Explanation, ImGui::GetContentRegionAvail().x, UI::PADDING);
                 ImGui::BeginChild("##Explanation", ImVec2(0, height), true);
 
-                ImGui::SetCursorPos(ImVec2(PADDING, PADDING));
+                ImGui::SetCursorPos(ImVec2(UI::PADDING, UI::PADDING));
 
-                ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x - PADDING);
+                ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x - UI::PADDING);
                 ImGui::TextUnformatted(p_Question.Explanation.c_str());
                 ImGui::PopTextWrapPos();
 
@@ -2268,6 +2024,71 @@ namespace QB
         }
 
         ImGui::PopID();
+    }
+
+    void Application::BeginDockspace(ImGuiDockNodeFlags p_DockFlags, ImGuiWindowFlags p_WindowFlags)
+    {
+        static ImGuiDockNodeFlags dockspace_flags = ImGuiDockNodeFlags_NoWindowMenuButton | ImGuiDockNodeFlags_NoCloseButton;
+
+        ImGuiWindowFlags window_flags             = ImGuiWindowFlags_NoDocking | p_WindowFlags;
+        if (!m_Spec.CustomTitlebar)
+            window_flags                         |= ImGuiWindowFlags_MenuBar;
+
+        // fullscreen
+        {
+            const ImGuiViewport* viewport = ImGui::GetMainViewport();
+            ImGui::SetNextWindowPos(viewport-> WorkPos);
+            ImGui::SetNextWindowSize(viewport->WorkSize);
+
+            ImGui::SetNextWindowViewport(viewport->ID);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3.0f);
+            window_flags |= ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove;
+            window_flags |= ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus;
+        }
+
+        if (dockspace_flags & ImGuiDockNodeFlags_PassthruCentralNode)
+            window_flags |= ImGuiWindowFlags_NoBackground;
+
+        const bool isMaximized = m_Session.Maximize;
+
+        ImGui::PushStyleColor(ImGuiCol_MenuBarBg, ImVec4{ 0.0f, 0.0f, 0.0f, 0.0f });
+
+        const auto& theme = UI::ThemeManager::GetCurrentTheme();
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, theme.TitlebarBg);
+
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, isMaximized ? ImVec2(UI::PADDING, UI::PADDING) : ImVec2(1.0f, 1.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 3.0f);
+
+        ImGui::Begin(m_DockspaceWindowID.c_str(), nullptr, window_flags);
+
+        ImGui::PopStyleColor(2); // ImGuiCol_MenuBarBg && ImGuiCol_WindowBg
+
+        ImGui::PopStyleVar(3); //  WindowRounding && WindowPadding && WindowBorderSize
+
+        // Draw window border if the window is not maximized
+        if (!isMaximized)
+        {
+            UI::RenderWindowOuterBorders(ImGui::GetCurrentWindow(), 1.0f);
+        }
+
+        if (m_Spec.CustomTitlebar)
+        {
+            UIDrawTitlebar();
+            ImGui::SetCursorPosY(UI::TITLEBAR_HEIGHT);
+        }
+
+        // Submit the DockSpace
+        ImGuiIO& io = ImGui::GetIO();
+        if (io.ConfigFlags & ImGuiConfigFlags_DockingEnable)
+        {
+            ImGuiID dockspace_id = ImGui::GetID(m_DockspaceID.c_str());
+            ImGui::DockSpace(dockspace_id, ImVec2(0.0f, 0.0f), dockspace_flags | p_DockFlags);
+        }
+    }
+
+    void Application::EndDockspace()
+    {
+        ImGui::End();
     }
 
 } // namespace QB

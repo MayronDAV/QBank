@@ -1,6 +1,6 @@
 #include "StatsPanel.h"
 #include "Application.h"
-#include "Utils.h"
+#include "UI/Utils.h"
 
 // lib
 #include <imgui.h>
@@ -11,7 +11,7 @@
 namespace QB
 {
     StatsPanel::StatsPanel()
-        : Panel("StatsWindow", false)
+        : Panel("##StatsWindow", false)
     {
     }
 
@@ -26,24 +26,23 @@ namespace QB
 
         // Window Size and Position
         {
-            auto& session           = Application::Get().GetSession();
+            auto& session = Application::Get().GetSession();
 
             int windowX, windowY;
             glfwGetWindowPos(Application::Get().GetWindow(), &windowX, &windowY);
 
-            const float frameHeight = ImGui::GetFrameHeight();
-            const float x           = static_cast<float>(windowX) + (session.Width / 4.0f);
-            const float y           = static_cast<float>(windowY) + frameHeight;
+            const float frameHeight = Application::Get().GetTitlebarHeight();
 
+            const float x           = static_cast<float>(windowX) + UI::SIDEBAR_WIDTH;
+            const float y           = static_cast<float>(windowY) + frameHeight;
             ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Once);
 
-            const float width       = static_cast<float>(session.Width) / 2.0f;
+            const float width       = session.Width <= 850 ? session.Width - 100.0f: static_cast<float>(session.Width) * 0.6f;
             const float height      = static_cast<float>(session.Height) - frameHeight;
-            ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Once);
+            ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
         }
 
-        ImGui::SetNextWindowSizeConstraints({ 350, 450 }, { FLT_MAX, FLT_MAX });
-        ImGui::Begin(m_Name.c_str(), &m_Active, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse);
+        ImGui::Begin(m_Name.c_str(), &m_Active, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize);
 
         const auto size = ImGui::GetContentRegionAvail();
         ImGui::BeginChild("##StatusInfo", { 0.0f, size.y - 23.0f }, false);
@@ -110,4 +109,5 @@ namespace QB
 
         ImGui::End();
     }
-}
+
+} // namespace QB
